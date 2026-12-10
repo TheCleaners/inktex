@@ -62,6 +62,9 @@ platform's normal input method machinery.
    under headless sway; testing under KDE Plasma remains.
 4. **Drawing pads:** a layer-shell pad for KDE and wlroots, a GNOME Shell
    extension pad for GNOME, and the commit-on-refocus fallback.
+   The layer-shell pad and the fcitx5 side are in place and tested under
+   headless sway; IBus's `Frontend1`, the GNOME pad and testing under KDE
+   Plasma remain.
 5. **InkTeX's own model:** a small recognition model trained for CPU use and
    shaped so that it can also run on an NPU.
 6. **Structured input:** layout analysis, assembly and pad structure

@@ -16,12 +16,15 @@ crates/inktex-core/     platform-independent core (Rust; sync, no I/O)
   src/ink.rs            ink document model, layout and assembly stages
   src/render.rs         ink → grayscale image (what every backend sees)
   src/keysym.rs         X keysyms → core keys (IBus and fcitx5 both use them)
+  src/session.rs        ink session: recognition requests, stale results, candidates
 crates/inktex-ibus/     IBus frontend (Rust, zbus; no libibus)
   src/address.rs        finding ibus-daemon's bus
   src/wire.rs           IBus serialized objects
   src/keys.rs           keysyms → core keys
   src/engine.rs         Factory / Engine / Service objects
 crates/inktex-capi/     C ABI of the core (staticlib + cbindgen header)
+crates/inktex-pad/      drawing pad (GTK4, wlr-layer-shell)
+  src/dbus.rs           Recognizer1 and Frontend1 clients
 crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)
   src/manifest.rs       model directories and model.toml
   src/preprocess.rs     rendered region → model input tensor
@@ -36,6 +39,7 @@ doc/design/             design documents
 doc/man/                manual pages (roff), installed by CMake
 doc/formal/             TLA+ models of concurrent protocols (TLC)
 tests/integration/      integration tests (Python + gi) and their helpers
+  protocols/            Wayland protocol files the helpers need
 tests/data/ink/         labelled ink fixtures (ink file format)
 tests/capi/             the C ABI used from plain C
 tools/                  generators (symbol table), model fetch and quantize

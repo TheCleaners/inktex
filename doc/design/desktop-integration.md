@@ -81,8 +81,13 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
 - **The surface:** both KWin and wlroots implement `wlr-layer-shell`. A
   layer surface with `keyboard_interactivity = none` takes pointer and touch
   input but never keyboard focus.
-- **The app:** one GTK4 app using gtk4-layer-shell covers both desktops.
-  It anchors to an edge or floats, and the user can drag to move it.
+- **The app:** `inktex-pad`, one GTK4 app using gtk4-layer-shell, covers
+  both desktops. It sits on the overlay layer, anchored to the bottom edge;
+  its buttons never take focus either. Moving it by dragging is not done
+  yet.
+- **Verified on sway:** the `fcitx5_wayland` test draws on the pad with a
+  virtual pointer and checks that typing still reaches the application
+  before and after a candidate is committed.
 - **Alternative on KDE:** a `zwp_input_panel_v1` surface owned by the input
   method process. This is the path fcitx5-osk uses. It is only available to
   the process KWin launched, so it would mean drawing the pad inside fcitx5.
@@ -98,15 +103,18 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
 ### Fallback everywhere: commit on refocus
 For hosts where none of the above apply, or when they fail at runtime:
 
-1. When the pad opens, the frontend records the target input context.
-2. When the user picks a candidate, the frontend queues the text instead of
-   committing it immediately.
-3. On the next focus-in (when the pad closes or the user clicks back), the
-   frontend commits the queued text after a short delay.
-   - On Wayland, any context counts as the target, because some compositors
-     allocate a new context on refocus.
-4. "Copy LaTeX" puts the result on the clipboard. The pad has focus at this
-   moment, so it is allowed to set the clipboard on Wayland.
+1. When the user picks a candidate and an input context has focus, the
+   frontend commits to it at once (the layer-shell case).
+2. Otherwise the frontend holds the text for the input context used last.
+   Further candidates are appended to it.
+3. On the next focus-in of that context (when the pad closes or the user
+   clicks back), the frontend commits the held text.
+   - On Wayland, any context counts as the target, because a client may
+     get a new context on refocus. So does any context once the target is
+     gone, so held text is never dropped silently.
+4. When no frontend owns `org.inktex.Frontend`, the pad copies the result
+   to the clipboard. The pad has focus at this moment, so it is allowed to
+   set the clipboard on Wayland.
 
 IBus's own emoji picker uses this same strategy.
 

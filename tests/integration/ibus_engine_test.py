@@ -48,13 +48,11 @@ def main():
     inktest.wait_for(lambda: os.path.exists(ibus_sock) or daemon.poll() is not None,
                      what="ibus-daemon socket")
     if daemon.poll() is not None:
-        print("FAIL  ibus-daemon exited at startup", file=sys.stderr)
-        sys.exit(1)
+        inktest.fail("ibus-daemon exited at startup")
     IBus.init()
     bus = IBus.Bus()
     if not bus.is_connected():
-        print("FAIL  cannot connect to ibus-daemon", file=sys.stderr)
-        sys.exit(1)
+        inktest.fail("cannot connect to ibus-daemon")
 
     engine_log = os.path.join(work, "inktex-ibus.log")
     engine = inktest.start([engine_bin], stderr=open(engine_log, "w"),
@@ -66,8 +64,7 @@ def main():
             return "registered" in f.read() or engine.poll() is not None
     inktest.wait_for(registered, what="engine registration")
     if engine.poll() is not None:
-        print("FAIL  engine exited before registering", file=sys.stderr)
-        sys.exit(1)
+        inktest.fail("engine exited before registering")
 
     ctx = GLib.MainContext.default()
 

@@ -7,7 +7,9 @@
 #include <vector>
 
 #include <fcitx-utils/key.h>
-#include <fcitx/addonmanager.h>
+#include <dbus_public.h>
+#include <fcitx-utils/dbus/bus.h>
+#include <fcitx-utils/log.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx/event.h>
 #include <fcitx/inputcontext.h>
@@ -55,9 +57,88 @@ std::uint32_t modifiers(fcitx::KeyStates states) {
 
 } // namespace
 
+constexpr char kBusName[] = "org.inktex.Frontend";
+constexpr char kObjectPath[] = "/org/inktex/Frontend1";
+constexpr char kInterface[] = "org.inktex.Frontend1";
+
 Engine::Engine(fcitx::Instance *instance) : instance_(instance) {
     instance_->inputContextManager().registerProperty("inktexState",
                                                       &factory_);
+    handlers_.emplace_back(instance_->watchEvent(
+        fcitx::EventType::InputContextFocusIn,
+        fcitx::EventWatcherPhase::Default, [this](fcitx::Event &event) {
+            auto &focus = static_cast<fcitx::InputContextEvent &>(event);
+            auto *ic = focus.inputContext();
+            // On Wayland a client may get a new context when refocused, and
+            // a context that is gone cannot take the text: then the next
+            // focused context does.
+            if (!held_.empty() &&
+                (ic == heldFor_.get() || !heldFor_.isValid() || heldAnyContext_)) {
+                ic->commitString(std::exchange(held_, {}));
+                heldFor_.unwatch();
+            }
+        }));
+    exportService();
+}
+
+Engine::~Engine() {
+    if (auto *addon = dbus()) {
+        addon->call<fcitx::IDBusModule::bus>()->releaseName(kBusName);
+    }
+}
+
+void Engine::exportService() {
+    // Without fcitx5's D-Bus module (no session bus) the pad cannot reach
+    // the engine; typing still works.
+    auto *addon = dbus();
+    if (!addon) {
+        FCITX_WARN() << "InkTeX: no D-Bus module; the drawing pad cannot commit";
+        return;
+    }
+    auto *bus = addon->call<fcitx::IDBusModule::bus>();
+    if (!bus->addObjectVTable(kObjectPath, kInterface, service_)) {
+        FCITX_WARN() << "InkTeX: cannot export " << kObjectPath;
+        return;
+    }
+    // The newest frontend takes the name; the pad talks to whichever input
+    // method framework started last.
+    if (!bus->requestName(kBusName,
+                          fcitx::Flags<fcitx::dbus::RequestNameFlag>{
+                              fcitx::dbus::RequestNameFlag::ReplaceExisting,
+                              fcitx::dbus::RequestNameFlag::AllowReplacement})) {
+        FCITX_WARN() << "InkTeX: cannot own " << kBusName;
+    }
+}
+
+void FrontendService::commit(const std::string &text) {
+    engine_->commitFromPad(text);
+}
+
+void Engine::commitFromPad(const std::string &text) {
+    if (text.empty()) {
+        return;
+    }
+    if (auto *ic = instance_->lastFocusedInputContext(); ic && ic->hasFocus()) {
+        ic->commitString(text);
+        return;
+    }
+    // Text already held keeps its target; otherwise the context used last
+    // (fcitx5's placeholder context is not one).
+    auto *ic = heldFor_.get();
+    if (!ic) {
+        ic = instance_->mostRecentInputContext();
+        if (ic && ic->frontendName() == "dummy") {
+            ic = nullptr;
+        }
+    }
+    if (!ic) {
+        throw fcitx::dbus::MethodCallError(
+            "org.inktex.Frontend1.Error.NoTarget",
+            "no input context to commit to");
+    }
+    heldFor_ = ic->watch();
+    heldAnyContext_ = ic->frontendName().starts_with("wayland");
+    held_ += text;
 }
 
 State *Engine::state(fcitx::InputContext *ic) {

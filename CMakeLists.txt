@@ -30,8 +30,23 @@ if(INKTEX_ONNXRUNTIME)
 else()
   set(_features NO_DEFAULT_FEATURES)
 endif()
+# The drawing pad needs GTK 4 and gtk4-layer-shell.
+set(INKTEX_PAD AUTO CACHE STRING "Build the drawing pad (ON, OFF, AUTO)")
+set(_pad_crate "")
+if(NOT INKTEX_PAD STREQUAL "OFF")
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(INKTEX_PAD_DEPS QUIET gtk4>=4.12 gtk4-layer-shell-0>=1.0)
+  endif()
+  if(INKTEX_PAD_DEPS_FOUND)
+    set(_pad_crate inktex-pad)
+  elseif(INKTEX_PAD STREQUAL "ON")
+    message(FATAL_ERROR "INKTEX_PAD=ON needs GTK 4 and gtk4-layer-shell development files")
+  endif()
+endif()
+
 corrosion_import_crate(MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
-                       CRATES inktex-ibus inktex-recognizer inktex-capi
+                       CRATES inktex-ibus inktex-recognizer inktex-capi ${_pad_crate}
                        ${_features})
 
 # --- C ABI (crates/inktex-capi): static library + generated header ------
@@ -59,6 +74,7 @@ endif()
 set(INKTEX_FCITX5 AUTO CACHE STRING "Build the fcitx5 addon (ON, OFF, AUTO)")
 if(NOT INKTEX_FCITX5 STREQUAL "OFF")
   find_package(Fcitx5Core 5.1 QUIET)
+  find_package(Fcitx5Module QUIET COMPONENTS DBus)
   if(Fcitx5Core_FOUND AND CBINDGEN)
     set(_fcitx5 ON)
   elseif(INKTEX_FCITX5 STREQUAL "ON")
@@ -71,6 +87,11 @@ if(_fcitx5)
                         CXX_VISIBILITY_PRESET hidden
                         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/fcitx5")
   target_link_libraries(inktex-fcitx5 PRIVATE Fcitx5::Core inktex-capi)
+  if(TARGET Fcitx5::Module::DBus)
+    target_link_libraries(inktex-fcitx5 PRIVATE Fcitx5::Module::DBus)
+  else()
+    message(FATAL_ERROR "The fcitx5 addon needs fcitx5's D-Bus module headers")
+  endif()
   # Keep the Rust library's symbols private to the module.
   target_link_options(inktex-fcitx5 PRIVATE "LINKER:--exclude-libs,ALL")
   configure_file(frontends/fcitx5/inktex-addon.conf.in
@@ -108,13 +129,19 @@ install(FILES "${CMAKE_BINARY_DIR}/org.inktex.Recognizer.service"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
         COMPONENT recognizer)
 
+if(_pad_crate)
+  install(PROGRAMS $<TARGET_FILE:inktex-pad>
+          DESTINATION "${CMAKE_INSTALL_BINDIR}"
+          COMPONENT pad)
+endif()
+
 # --- Manual pages --------------------------------------------------------
 # Sources in doc/man/ leave the .TH date and version empty; the installed
 # pages get the version and a date (SOURCE_DATE_EPOCH when set, for
 # reproducible builds).
 string(TIMESTAMP INKTEX_MAN_DATE "%Y-%m-%d" UTC)
 set(INKTEX_MANPAGES inktex.7 common inktex-ibus.1 ibus
-                    inktex-recognizer.1 recognizer)
+                    inktex-recognizer.1 recognizer inktex-pad.1 pad)
 set(INKTEX_MAN_OUTPUTS "")
 while(INKTEX_MANPAGES)
   list(POP_FRONT INKTEX_MANPAGES _page _component)
@@ -140,8 +167,13 @@ install(FILES LICENSE-MIT LICENSE-APACHE README.md
 # ctest -L unit         fast, no daemons
 # ctest -L integration  real daemons; exit 77 = skipped (tool missing)
 if(BUILD_TESTING)
+  # Without the pad's system libraries, its crate is left out.
+  set(_cargo_exclude "")
+  if(NOT _pad_crate)
+    set(_cargo_exclude --exclude inktex-pad)
+  endif()
   add_test(NAME cargo_test
-           COMMAND "${Rust_CARGO_CACHED}" test --workspace --quiet
+           COMMAND "${Rust_CARGO_CACHED}" test --workspace ${_cargo_exclude} --quiet
                    --manifest-path "${CMAKE_SOURCE_DIR}/Cargo.toml"
                    --target-dir "${CMAKE_BINARY_DIR}/cargo-test"
            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
@@ -245,11 +277,25 @@ if(BUILD_TESTING)
     set_tests_properties(recognizer_dbus PROPERTIES
                          LABELS integration TIMEOUT 120 SKIP_RETURN_CODE 77)
     if(_fcitx5)
+      # With the pad: drawing, candidates and committing through fcitx5.
+      set(_pad_args "")
+      if(_pad_crate)
+        set(_pad_args $<TARGET_FILE:inktex-pad> $<TARGET_FILE:inktex-recognizer>)
+      endif()
       add_test(NAME fcitx5_wayland
                COMMAND "${Python3_EXECUTABLE}" "${_it}/fcitx5_wayland_test.py"
-                       "${CMAKE_BINARY_DIR}" "$<TARGET_FILE_DIR:Fcitx5::Core>/fcitx5")
+                       "${CMAKE_BINARY_DIR}" "$<TARGET_FILE_DIR:Fcitx5::Core>/fcitx5"
+                       ${_pad_args})
       set_tests_properties(fcitx5_wayland PROPERTIES
                            LABELS integration TIMEOUT 120 SKIP_RETURN_CODE 77)
+      # A sanitized addon loads into the system's fcitx5 only with the
+      # sanitizer runtime preloaded.
+      if(INKTEX_SANITIZE MATCHES "address")
+        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libasan.so
+                        OUTPUT_VARIABLE _libasan OUTPUT_STRIP_TRAILING_WHITESPACE)
+        set_property(TEST fcitx5_wayland APPEND PROPERTY ENVIRONMENT
+                     "INKTEX_TEST_FCITX5_PRELOAD=${_libasan}")
+      endif()
     endif()
     if(INKTEX_ONNXRUNTIME)
       # Needs an installed model (tools/fetch-texteller.sh) or

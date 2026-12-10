@@ -2,3 +2,4 @@
 /build/
 *.pending-snap
 __pycache__/
+build-*/

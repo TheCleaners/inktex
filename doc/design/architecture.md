@@ -18,11 +18,12 @@
           │                    │
           └─────────┬──────────┘
                     │ D-Bus (session bus)
-        ┌───────────┴──────────────┐
-        ▼                          ▼
-  inktex-recognizer           drawing pad
-  (separate service;          (layer-shell GTK4 app, or
-   pluggable backends)         GNOME Shell extension)
+                    │ org.inktex.Frontend1: Commit
+                    ▼
+              drawing pad  ──── org.inktex.Recognizer1 ───▶  inktex-recognizer
+   (inktex-pad: GTK4, layer-shell;              (separate service;
+    later a GNOME Shell extension;               pluggable backends)
+    links inktex-core for the ink session)
 ```
 
 ### inktex-core
@@ -33,7 +34,8 @@
   - the preedit and candidate state machine shared by all frontends
   - stroke data types and normalization, and rendering strokes to an image
     for recognition
-  - the client side of the recognizer protocol
+  - the ink session (`session.rs`): the ink document, which region to send
+    for recognition next, and which candidates to show
 - It is reached from other languages through a C ABI, the `inktex-capi`
   crate: a static library plus a header generated with cbindgen
   (`inktex.h`, functions `inktex_tex_*`). The C++, Swift and Kotlin
@@ -61,7 +63,9 @@
   through the C ABI, keeps one handle per input context as an
   `InputContextProperty`, and shows only the visible page of candidates,
   since paging belongs to TeX mode. The Rust library's symbols stay private
-  to the module.
+  to the module. It serves `org.inktex.Frontend1` for the pad through
+  fcitx5's own D-Bus connection (its `dbus` addon, an optional dependency:
+  without it typing works and the pad falls back to the clipboard).
 
 ### inktex-recognizer
 - A separate process, started on demand through D-Bus activation. It loads
@@ -87,27 +91,42 @@
 - The surface the user draws on. Its implementation depends on the desktop,
   because the pad must not take keyboard focus away from the target
   application (see [desktop-integration.md](desktop-integration.md)).
-- The pad only collects and displays ink. It never commits text itself.
+- **inktex-pad** is a GTK4 program (`crates/inktex-pad`). It is a layer
+  surface that never takes the keyboard where the compositor has
+  wlr-layer-shell, and an ordinary window elsewhere.
+- The pad holds the ink session from the core, which is the only copy of
+  the strokes. It asks the recognizer for candidates itself and shows them.
+- It never commits text itself: only the input method frontend holds the
+  input context. The pad hands the chosen candidate to the frontend
+  (`org.inktex.Frontend1.Commit`). With no frontend on the bus it copies the
+  candidate to the clipboard and says so.
+- Keeping the ink in the pad keeps the frontends thin: a frontend only
+  commits text, and needs no stroke handling or recognizer client. The
+  GNOME Shell extension pad cannot link the core, so it will reach the same
+  session through a small service instead.
 
 ## Ink-mode data flow
 
-1. The user opens the pad from the frontend (hotkey or menu property). The
-   frontend records which input context is the target.
-2. The pad streams finished strokes to the active frontend over D-Bus.
-3. On pen-up after a pause, or on an explicit "recognize" action, the core
-   runs layout analysis (see [structured-input.md](structured-input.md)),
-   and the frontend asks the recognizer for candidates for each dirty region.
-4. The candidates appear in the pad, and optionally in the framework's
-   candidate list. Each candidate can be committed as LaTeX source or as
-   Unicode (converted through TeX mode).
-5. The frontend commits the chosen text to the target input context. If that
-   context has lost focus, the frontend holds the text and commits it on the
-   next focus-in (see the fallback in desktop-integration.md).
+1. The user opens the pad (`inktex-pad`, typically bound to a shortcut;
+   running it again raises the open pad).
+2. Each finished stroke goes into the pad's ink session. When the pen rests
+   (350 ms), the core runs layout analysis (see
+   [structured-input.md](structured-input.md)) and the pad sends the next
+   dirty region to the recognizer, one request at a time.
+3. Results can arrive after the ink they describe has changed. A region id
+   names a fixed set of strokes, so such a result is never shown; it is kept
+   by stroke set (up to 64), and undoing back to that ink shows it at once.
+4. The candidates appear in the pad, best first, without duplicates.
+5. A click hands the candidate to the frontend, which commits it to the
+   focused input context. Without one, the frontend holds the text and
+   commits it on the next focus-in (see the fallback in
+   desktop-integration.md). The canvas clears, undoably.
 
 ## D-Bus interfaces
 
-`org.inktex.Recognizer1` is implemented; `org.inktex.Frontend1` is a sketch
-and its names and signatures are provisional.
+`org.inktex.Recognizer1` is implemented. `org.inktex.Frontend1` has its
+first method, `Commit`, implemented by the fcitx5 addon; the rest of it is a
+sketch and its names and signatures are provisional.
 
 ```
 org.inktex.Recognizer1          (bus name org.inktex.Recognizer,
@@ -125,17 +144,17 @@ org.inktex.Recognizer1          (bus name org.inktex.Recognizer,
   ListBackends() -> (a(ssb))    id, description, available
   ListModels()   -> (a(sssas))  id, name, license, supported block kinds
 
-org.inktex.Frontend1            (owned by whichever frontend is active)
-  OpenPad(), ClosePad()
-  AddStroke(a(dddd) points, a{sv} extras) -> (u stroke_id)
-  EraseStrokes(au ids), Clear(), Undo(), Redo()
-  SetStructure(a{sv} hint)      matrix template, line guides, alignment marker, split/merge
-  Recognize()                   re-recognizes dirty regions only
-  Commit(u block_id, u candidate, s form)
-                                form = "latex" | "unicode"
-  signal Layout(v document)     blocks, regions and their bounding boxes
-  signal Candidates(u block_id, a(sd))
+org.inktex.Frontend1            (bus name org.inktex.Frontend, object
+                                 /org/inktex/Frontend1; the frontend that
+                                 started last owns the name)
+  Commit(s text)
+      commits text to the focused input context; without one, holds it for
+      the input context used last and commits it on the next focus-in
+      errors: org.inktex.Frontend1.Error.NoTarget when no input context
+              was ever used
+  sketch, for later:
   signal TargetChanged(b has_target)
+  OpenPad()                     the frontend's hotkey or menu opens the pad
 ```
 
 ## Shared conventions

@@ -19,9 +19,7 @@ Described below.
 .B Ink mode
 Draw a formula with a stylus, a touchscreen or a mouse, and insert it as
 LaTeX.
-Not yet available in the input method: the drawing pad is in development.
-Recognition itself works, locally, through
-.BR inktex\-recognizer (1).
+Described below.
 .SH SELECTING INKTEX
 With IBus, add InkTeX as an input source in the desktop's keyboard settings,
 or select it for the session with
@@ -144,8 +142,28 @@ and
 .B \e\&bfA
 for \[u1D400]),
 and superscript and subscript characters.
+.SH INK MODE
+Run
+.BR inktex\-pad (1),
+best bound to a keyboard shortcut, while typing in a text field.
+Draw a formula on the pad; when the pen rests, the candidates appear below
+the canvas, best first.
+Clicking one inserts it as LaTeX where you were typing, and clears the
+canvas.
+Recognition runs locally, through
+.BR inktex\-recognizer (1),
+which needs a model.
+.PP
+With fcitx5, on compositors with layer surfaces (wlroots compositors such
+as sway, and KDE Plasma), the pad never takes the keyboard from the
+application.
+If no text field has the keyboard when you click, InkTeX inserts the
+formula once the field you used last gets it back.
+With IBus, ink mode is not available yet: the pad copies the formula to the
+clipboard instead.
 .SH SEE ALSO
 .BR inktex\-ibus (1),
+.BR inktex\-pad (1),
 .BR inktex\-recognizer (1),
 .BR ibus (1)
 .PP

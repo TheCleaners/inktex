@@ -1,0 +1,76 @@
+.TH INKTEX\-PAD 1 "" "InkTeX" "User Commands"
+.SH NAME
+inktex\-pad \- drawing pad for handwritten math input
+.SH SYNOPSIS
+.B inktex\-pad
+.br
+.B inktex\-pad
+.BR \-\-version " | " \-\-help
+.SH DESCRIPTION
+.B inktex\-pad
+opens the drawing pad of the InkTeX input method (see
+.BR inktex (7)):
+draw a formula with a stylus, a touchscreen or a mouse, pick one of the
+recognized candidates, and InkTeX inserts it as LaTeX where you were
+typing.
+.PP
+Running it again while the pad is open brings the pad to the front.
+Bind it to a keyboard shortcut in the desktop's settings to open the pad
+from anywhere.
+.SS Drawing
+Any button, finger or pen draws.
+When the pen rests for a moment, the pad sends the ink to
+.BR inktex\-recognizer (1),
+started on demand, and shows the candidates below the canvas, best first.
+Drawing more updates them.
+.B Undo
+takes back the last stroke or clear,
+.B Clear
+erases the canvas, and
+.B Close
+closes the pad.
+.SS Inserting
+Clicking a candidate hands it to the input method, which inserts it into
+the application that has the keyboard, and clears the canvas for the next
+formula
+.RB ( Undo
+brings the ink back).
+When no text field has the keyboard, the input method inserts it as soon
+as the last one used gets the keyboard back.
+.PP
+When no input method is there to take it (InkTeX is not the active input
+method, or the framework does not support the pad yet), the candidate is
+copied to the clipboard instead, and the pad says so.
+.SS Keyboard focus
+On KDE Plasma and on wlroots compositors such as sway, the pad is a layer
+surface that never takes the keyboard: the application keeps the cursor
+while you draw.
+Elsewhere the pad is an ordinary window; it takes the keyboard when
+clicked, and the input method inserts the candidate once the application
+has it back.
+.SH OPTIONS
+.TP
+.B \-\-version
+Print the version and exit.
+.TP
+.BR \-h ", " \-\-help
+Print a usage summary and exit.
+.SH ENVIRONMENT
+.TP
+.B INKTEX_DEBUG
+When set, print what the pad does (strokes, recognition, commits) to
+standard output.
+.SH EXIT STATUS
+.TP
+.B 0
+The pad was closed.
+.SH BUGS
+The input method takes the pad's candidates only with fcitx5 so far; with
+IBus they go to the clipboard.
+It has not been tested on KDE Plasma yet.
+GNOME needs a Shell extension pad to keep the keyboard with the
+application; it is not written yet.
+.SH SEE ALSO
+.BR inktex (7),
+.BR inktex\-recognizer (1),
+.BR inktex\-ibus (1)

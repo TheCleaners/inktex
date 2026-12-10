@@ -1,0 +1,229 @@
+//! An ink-mode session: the ink document, which regions to send for
+//! recognition, and which results to show. Pads drive it; it never does
+//! I/O. The caller sends each [`RecognitionRequest`] to a recognizer and
+//! hands the answer back with [`InkSession::finish`].
+//!
+//! Results can arrive after the ink they describe has changed. A region's
+//! id names a fixed set of strokes (any change makes a new region), so a
+//! result for a region that no longer exists is stale: it is never shown,
+//! but it is kept by stroke set, so undoing back to that ink shows it at
+//! once without asking the recognizer again.
+
+use std::collections::HashMap;
+
+use crate::ink::{
+    InkDocument, Point, RecognitionState, Recognized, RegionId, SingleExpression, Stroke, StrokeId,
+    assemble,
+};
+
+/// One region to recognize: send `strokes`, then call
+/// [`InkSession::finish`] with `region` and the answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecognitionRequest {
+    pub region: RegionId,
+    pub strokes: Vec<Stroke>,
+}
+
+/// What the pad shows besides the ink.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    /// No ink.
+    Empty,
+    /// Waiting for the recognizer.
+    Recognizing,
+    /// Candidates are available.
+    Ready,
+    /// The last recognition failed; the message is for the user.
+    Failed(String),
+}
+
+/// Results kept for stroke sets no longer on the canvas (for undo).
+const CACHE_LIMIT: usize = 64;
+
+#[derive(Debug, Default)]
+pub struct InkSession {
+    doc: InkDocument,
+    /// The region whose request is out, if any. At most one: the
+    /// recognizer works serially, so queuing more only delays the newest.
+    in_flight: Option<(RegionId, Vec<StrokeId>)>,
+    cache: HashMap<Vec<StrokeId>, Vec<Recognized>>,
+    /// Insertion order of `cache`, oldest first.
+    cache_order: Vec<Vec<StrokeId>>,
+}
+
+impl InkSession {
+    pub fn new() -> InkSession {
+        InkSession::default()
+    }
+
+    pub fn document(&self) -> &InkDocument {
+        &self.doc
+    }
+
+    /// Adds a finished stroke. Returns false for an empty one.
+    pub fn add_stroke(&mut self, points: Vec<Point>) -> bool {
+        let added = self.doc.add_stroke(points).is_some();
+        if added {
+            self.relayout();
+        }
+        added
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let done = self.doc.undo();
+        if done {
+            self.relayout();
+        }
+        done
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let done = self.doc.redo();
+        if done {
+            self.relayout();
+        }
+        done
+    }
+
+    /// Erases all ink, as one undoable edit.
+    pub fn clear(&mut self) {
+        if !self.doc.is_empty() {
+            self.doc.clear();
+            self.relayout();
+        }
+    }
+
+    fn relayout(&mut self) {
+        self.doc.relayout(&SingleExpression);
+        // New regions whose strokes were recognized before need no request.
+        let dirty: Vec<RegionId> = self
+            .doc
+            .dirty_regions()
+            .into_iter()
+            .map(|(_, r)| r)
+            .collect();
+        for id in dirty {
+            if let Some(region) = self.doc.region_mut(id)
+                && let Some(cached) = self.cache.get(&region.strokes)
+            {
+                region.state = RecognitionState::Done(cached.clone());
+            }
+        }
+    }
+
+    /// The next region to recognize, marked as pending; `None` while a
+    /// request is out or when nothing needs recognizing.
+    pub fn next_request(&mut self) -> Option<RecognitionRequest> {
+        if self.in_flight.is_some() {
+            return None;
+        }
+        let (_, id) = self.doc.dirty_regions().into_iter().next()?;
+        let strokes: Vec<Stroke> = self.doc.region_strokes(id).into_iter().cloned().collect();
+        let region = self.doc.region_mut(id)?;
+        region.state = RecognitionState::Pending;
+        self.in_flight = Some((id, region.strokes.clone()));
+        Some(RecognitionRequest {
+            region: id,
+            strokes,
+        })
+    }
+
+    /// Hands back the answer for `region`. Answers for regions that changed
+    /// meanwhile are cached but not shown. Every request must be finished,
+    /// with an error if the recognizer failed or timed out, or no further
+    /// requests are issued.
+    pub fn finish(&mut self, region: RegionId, result: Result<Vec<Recognized>, String>) {
+        let Some((id, strokes)) = self.in_flight.take_if(|(id, _)| *id == region) else {
+            return; // not the request that is out: ignore
+        };
+        if let Some(r) = self.doc.region_mut(id)
+            && r.state == RecognitionState::Pending
+        {
+            r.state = match &result {
+                Ok(c) => RecognitionState::Done(c.clone()),
+                Err(e) => RecognitionState::Failed(e.clone()),
+            };
+        }
+        if let Ok(candidates) = result {
+            // The ink may have come back to these strokes as a new region
+            // (an undo while recognizing): answer it too.
+            let dirty: Vec<RegionId> = self
+                .doc
+                .dirty_regions()
+                .into_iter()
+                .map(|(_, r)| r)
+                .collect();
+            for d in dirty {
+                if let Some(r) = self.doc.region_mut(d)
+                    && r.strokes == strokes
+                {
+                    r.state = RecognitionState::Done(candidates.clone());
+                }
+            }
+            self.remember(strokes, candidates);
+        }
+    }
+
+    fn remember(&mut self, strokes: Vec<StrokeId>, candidates: Vec<Recognized>) {
+        if self.cache.insert(strokes.clone(), candidates).is_none() {
+            self.cache_order.push(strokes);
+            if self.cache_order.len() > CACHE_LIMIT {
+                let oldest = self.cache_order.remove(0);
+                self.cache.remove(&oldest);
+            }
+        }
+    }
+
+    /// The candidates for the current ink, best first: empty until it is
+    /// recognized.
+    pub fn candidates(&self) -> Vec<String> {
+        let Some(block) = self.doc.blocks().first() else {
+            return Vec::new();
+        };
+        if assemble(block).is_none() {
+            return Vec::new();
+        }
+        // One expression: its region's candidates in order.
+        match block.regions.first().map(|r| &r.state) {
+            Some(RecognitionState::Done(c)) => {
+                let mut out: Vec<String> = Vec::new();
+                for r in c {
+                    if !r.latex.is_empty() && !out.contains(&r.latex) {
+                        out.push(r.latex.clone());
+                    }
+                }
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        let Some(block) = self.doc.blocks().first() else {
+            return Status::Empty;
+        };
+        for region in &block.regions {
+            match &region.state {
+                RecognitionState::Dirty | RecognitionState::Pending => return Status::Recognizing,
+                RecognitionState::Failed(e) => return Status::Failed(e.clone()),
+                RecognitionState::Done(_) => {}
+            }
+        }
+        if self.candidates().is_empty() {
+            Status::Failed("nothing recognized".into())
+        } else {
+            Status::Ready
+        }
+    }
+
+    /// Takes candidate `index` to commit, and clears the canvas for the
+    /// next formula (undoable).
+    pub fn take(&mut self, index: usize) -> Option<String> {
+        let text = self.candidates().into_iter().nth(index)?;
+        self.clear();
+        Some(text)
+    }
+}
+
+#[cfg(test)]
+mod tests;

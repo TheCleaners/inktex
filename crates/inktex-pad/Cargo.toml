@@ -1,0 +1,17 @@
+[package]
+name = "inktex-pad"
+description = "Drawing pad for the InkTeX input method"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+inktex-core.workspace = true
+zbus.workspace = true
+gtk4.workspace = true
+gtk4-layer-shell.workspace = true
+
+[lints]
+workspace = true

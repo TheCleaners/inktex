@@ -159,6 +159,13 @@ def show_logs_on_failure(*paths):
 _failed = [False]
 
 
+def fail(message):
+    """Fails the test at once, printing the logs registered so far."""
+    _failed[0] = True
+    print(f"FAIL  {message}", file=sys.stderr)
+    sys.exit(1)
+
+
 def _excepthook(kind, value, tb):
     _failed[0] = True
     sys.__excepthook__(kind, value, tb)

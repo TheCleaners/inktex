@@ -8,7 +8,8 @@ that accepts text input.
 - **TeX mode:** type LaTeX commands and get Unicode as you go: `\alpha` → `α`,
   `\to` → `→`, `x^2` → `x²`. *Available with IBus.*
 - **Ink mode:** draw a formula with a stylus, a touchscreen or even a mouse,
-  and insert it as LaTeX, or as Unicode where possible. *In development.*
+  and insert it as LaTeX, or as Unicode where possible. *Works with fcitx5
+  on wlroots compositors such as sway; in development elsewhere.*
 
 Recognition runs locally, on the CPU, with GPU and NPU backends planned.
 Ink never leaves the machine.
@@ -16,9 +17,10 @@ Ink never leaves the machine.
 ## Status
 
 Early development; there is no release yet. TeX mode works as an IBus
-engine and as a fcitx5 addon. The recognizer turns ink into LaTeX from the command line and over
-D-Bus, on the CPU. The drawing pads, which make ink mode usable as an input
-method, are next (see the
+engine and as a fcitx5 addon. The recognizer turns ink into LaTeX from the
+command line and over D-Bus, on the CPU. The drawing pad (`inktex-pad`)
+works with fcitx5 where the compositor has wlr-layer-shell; IBus support,
+the GNOME pad and testing on KDE Plasma are next (see the
 [milestones](doc/design/README.md#milestones)).
 
 ## Building
@@ -28,6 +30,9 @@ pinned in `rust-toolchain.toml`), IBus for the IBus engine, and ONNX Runtime
 (`libonnxruntime-dev` on Debian) for the recognizer. The fcitx5 addon needs
 fcitx5's development files (`libfcitx5core-dev`, `fcitx5-modules-dev`) and
 cbindgen, and is built when they are found (`-DINKTEX_FCITX5=ON|OFF|AUTO`).
+The drawing pad needs GTK 4 and gtk4-layer-shell (`libgtk-4-dev`,
+`libgtk4-layer-shell-dev`) and is built when they are found
+(`-DINKTEX_PAD=ON|OFF|AUTO`).
 Configure with `-DINKTEX_ONNXRUNTIME=OFF` to build without ONNX Runtime.
 
 ```sh
@@ -47,6 +52,11 @@ ibus engine inktex          # then type \alpha, x^2, \hat{x}, …
 To try the fcitx5 addon, install it (`cmake --install build`, to the same
 prefix as fcitx5, usually `/usr`), restart fcitx5, and add InkTeX in
 `fcitx5-configtool`.
+
+To try the drawing pad with the fcitx5 addon installed and InkTeX active,
+and a model fetched as below, run `inktex-pad` (or `cargo run -p inktex-pad`)
+from a text field, draw, and click a candidate. Bind it to a shortcut to
+open it from anywhere.
 
 To try recognition, fetch the TexTeller model (about 1.3 GB, Apache-2.0)
 and recognize the sample ink:

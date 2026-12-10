@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/inktex-core", "crates/inktex-ibus", "crates/inktex-recognizer", "crates/inktex-capi"]
+members = ["crates/inktex-core", "crates/inktex-ibus", "crates/inktex-recognizer", "crates/inktex-capi", "crates/inktex-pad"]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,6 +24,9 @@ async-channel = "2.5"
 # ONNX Runtime bindings: still a release candidate, so pinned exactly. Not
 # in Debian; linked against the system libonnxruntime through pkg-config.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "pkg-config", "api-23"] }
+# The pad: GTK 4 and wlr-layer-shell, at Debian's versions.
+gtk4 = "0.11"
+gtk4-layer-shell = "0.8"
 insta = "1.40"
 proptest = "1.6"
 
