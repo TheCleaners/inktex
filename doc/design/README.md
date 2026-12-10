@@ -41,6 +41,7 @@ platform's normal input method machinery.
 | [inference-backends.md](inference-backends.md) | CPU, GPU and NPU backends, and how one is selected |
 | [packaging.md](packaging.md) | How InkTeX is split into packages, and what each depends on |
 | [platforms.md](platforms.md) | Notes for future Windows, macOS, Android and iOS frontends |
+| [testing.md](testing.md) | Unit and integration test suites, isolation and fixtures |
 | [open-questions.md](open-questions.md) | Unverified assumptions and the risks they carry |
 
 ## Milestones

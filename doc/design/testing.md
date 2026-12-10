@@ -1,0 +1,87 @@
+# Testing
+
+Tests run locally with CTest; there is no CI. They fall into two suites:
+
+| Suite | CTest label | Runs | Needs |
+|---|---|---|---|
+| Unit | `unit` | Every build; seconds | Only the toolchain |
+| Integration | `integration` | On demand; each test has a timeout | Real daemons (D-Bus, IBus, fcitx5, sway), test models |
+
+- **Run one suite:** `ctest -L unit` or `ctest -L integration`.
+- **Missing tools:** a test whose external tool or model is missing exits
+  with code 77. CTest reports it as skipped (`SKIP_RETURN_CODE 77`), not
+  as failed.
+
+## Unit tests
+
+- **Rust:** `cargo test` in each crate, registered with CTest so that
+  `ctest -L unit` runs it.
+  - **Snapshot tests (`insta`):** TeX-mode conversions, layout analysis
+    output, assembled LaTeX, and the IBus wire structures.
+  - **Property tests (`proptest`):**
+    - the TeX matcher never panics and only commits what is in the table
+    - stroke normalization is idempotent
+    - the document model's undo and redo round-trip
+  - **Rendering:** strokes rendered to model input are compared against
+    reference images, within a small tolerance.
+- **C ABI:**
+  - A small C test program exercises the cbindgen header, linked like a
+    real frontend.
+  - Unsafe FFI code in inktex-core also runs under Miri.
+- **C++ (fcitx5 addon):** a header-only harness (`TEST(name)`, `CHECK(...)`)
+  with a shared main. There is no external test framework. Debug builds
+  enable AddressSanitizer and UndefinedBehaviorSanitizer.
+- **Rule:** unit tests never start daemons, touch the user's session, or
+  need a display. Code that only works against real services belongs in
+  the integration suite, so logic is kept out of the D-Bus and framework
+  glue.
+
+## Integration tests
+
+Integration tests are Python scripts (`python3` with `gi`/Gio) that start
+the real binaries and check what they do from the outside. They share one
+small helper module.
+
+### Isolation
+
+Each test runs fully isolated from the user's desktop:
+- **D-Bus:** a private `dbus-daemon` per test. `DBUS_SESSION_BUS_ADDRESS`
+  defaults to `disabled:`, so a test can never reach the real session bus.
+- **Directories:** a temporary `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  `XDG_RUNTIME_DIR` and IBus address directory.
+- **Environment:** inherited `IBUS_ADDRESS`, `WAYLAND_DISPLAY` and `DISPLAY`
+  are cleared.
+- **Displays:** compositors run headless (`WLR_BACKENDS=headless`,
+  `WLR_RENDERER=pixman`).
+- **Cleanup:** every process a test starts is terminated when the test
+  ends, including on exceptions and CTest timeouts.
+
+### Tests
+
+| Test | What it checks | Skips without |
+|---|---|---|
+| `ibus_engine` | Private bus + `ibus-daemon`; engine registered in development mode; an IBus input context (Python bindings) sends keys; `\alpha␣` commits `α`, preedit and lookup table updates are as expected, focus-out and reset behave | `ibus-daemon`, IBus GI bindings |
+| `recognizer_stub` | Recognizer on a private bus with the deterministic stub backend: activation, `ListBackends`, `Recognize`, error paths | — |
+| `recognizer_model` | Real model on fixture strokes; expected LaTeX among the top candidates | model files |
+| `fcitx5_addon` | fcitx5 with the addon; keys sent through fcitx5's D-Bus input-context interface; commits checked | `fcitx5` |
+| `fcitx5_wayland` | fcitx5 under headless sway (input-method-v2) with a text-input probe client | `sway`, `fcitx5` |
+| `pad_layer_shell` | Pad under headless sway: strokes reach the frontend; sway IPC confirms keyboard focus never left the target window | `sway` |
+| `commit_on_refocus` | Text chosen while the target is unfocused is committed on its next focus-in | `ibus-daemon` |
+| `gnome_pad` | GNOME Shell extension pad in a headless gnome-shell with a virtual monitor (feasibility unverified) | `gnome-shell` |
+
+**Probe clients:** small programs that print the events they receive, one
+per line, and accept commands on stdin. Examples are a Wayland text-input
+client, or an IBus or fcitx5 input-context client. Tests drive them line
+by line.
+
+**Stand-ins:** services a test does not need for real are faked (the
+recognizer stub backend, for example), so that each test exercises exactly
+one real component boundary.
+
+## Fixtures
+
+- **Strokes:** fixture ink is stored in the same versioned stroke format as
+  saved `InkDocument`s. These fixtures also seed the evaluation set.
+- **Models:** test models are not committed. `recognizer_model` reads a
+  model directory from an environment variable, and skips (exit code 77)
+  without one.
