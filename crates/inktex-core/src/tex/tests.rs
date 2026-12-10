@@ -213,3 +213,34 @@ proptest! {
         prop_assert_eq!(typed(&s), s);
     }
 }
+
+#[test]
+fn labels() {
+    let c = Candidate {
+        text: "α".into(),
+        command: "\\alpha".into(),
+    };
+    assert_eq!(c.label(), "α  \\alpha");
+    let bare = Candidate {
+        text: "x".into(),
+        command: String::new(),
+    };
+    assert_eq!(bare.label(), "x");
+}
+
+#[test]
+fn clicks_are_relative_to_the_visible_page() {
+    let mut tex = TexMode::new(TexConfig::default());
+    type_str(&mut tex, "\\a");
+    let all = tex.candidates();
+    assert!(all.len() > 10, "need a second page");
+    assert_eq!(tex.page_start(), 0);
+    // Page down: the highlighted candidate moves to the second page.
+    tex.process_key(Key::PageDown, Modifiers::NONE);
+    assert_eq!(tex.page_start(), 9);
+    let mut clicked = tex.clone();
+    assert_eq!(clicked.select_on_page(1), Some(all[10].text.clone()));
+    assert_eq!(tex.clone().select_on_page(9), None);
+    // Nothing composing: nothing to click.
+    assert_eq!(TexMode::new(TexConfig::default()).select_on_page(0), None);
+}

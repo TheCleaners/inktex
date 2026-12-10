@@ -25,7 +25,7 @@
 |---|---|---|
 | `inktex-common` | Symbol tables, default config, D-Bus service files | — |
 | `inktex-ibus` | IBus engine binary and component XML | ibus |
-| `inktex-fcitx5` | fcitx5 addon `.so` and addon config | fcitx5 |
+| `inktex-fcitx5` | fcitx5 addon `.so` (`$libdir/fcitx5`), addon and input method descriptors (`share/fcitx5/{addon,inputmethod}`); CMake component `fcitx5` | fcitx5 |
 | `inktex-recognizer` | Recognizer service and command-line tool (bindir), D-Bus activation file, CPU backend; CMake component `recognizer` | libonnxruntime |
 | `inktex-model-small` | Default small model | — |
 | `inktex-pad` | GTK4 layer-shell pad (KDE, wlroots, X11) | gtk4, gtk4-layer-shell |

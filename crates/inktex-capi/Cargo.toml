@@ -1,0 +1,17 @@
+[package]
+name = "inktex-capi"
+description = "C ABI of the InkTeX core, for frontends written in C or C++"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+inktex-core.workspace = true
+
+[lints]
+workspace = true

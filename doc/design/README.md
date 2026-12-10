@@ -56,7 +56,8 @@ platform's normal input method machinery.
    The CPU part is in place: `inktex-recognizer` with TexTeller through ONNX
    Runtime, D-Bus activation, and `bench`.
 3. **fcitx5 addon:** the same core behind fcitx5, tested on KDE Plasma and
-   sway.
+   sway. The addon and its in-process fcitx5 test are in place; testing
+   under KDE Plasma and sway remains.
 4. **Drawing pads:** a layer-shell pad for KDE and wlroots, a GNOME Shell
    extension pad for GNOME, and the commit-on-refocus fallback.
 5. **InkTeX's own model:** a small recognition model trained for CPU use and

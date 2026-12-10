@@ -15,11 +15,13 @@ crates/inktex-core/     platform-independent core (Rust; sync, no I/O)
   src/tex.rs            TeX mode state machine
   src/ink.rs            ink document model, layout and assembly stages
   src/render.rs         ink → grayscale image (what every backend sees)
+  src/keysym.rs         X keysyms → core keys (IBus and fcitx5 both use them)
 crates/inktex-ibus/     IBus frontend (Rust, zbus; no libibus)
   src/address.rs        finding ibus-daemon's bus
   src/wire.rs           IBus serialized objects
   src/keys.rs           keysyms → core keys
   src/engine.rs         Factory / Engine / Service objects
+crates/inktex-capi/     C ABI of the core (staticlib + cbindgen header)
 crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)
   src/manifest.rs       model directories and model.toml
   src/preprocess.rs     rendered region → model input tensor
@@ -27,12 +29,14 @@ crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)
   src/backend.rs        Backend trait, stub backend
   src/onnx.rs           ONNX Runtime backend (only module that uses ort)
   src/service.rs        org.inktex.Recognizer1
+frontends/fcitx5/       fcitx5 addon (C++20 over the C ABI) and its test
 dist/                   files installed as-is or after configure_file
   models/               model manifests (weights are downloaded, not committed)
 doc/design/             design documents
 doc/man/                manual pages (roff), installed by CMake
 tests/integration/      integration tests (Python + gi) and their helpers
 tests/data/ink/         labelled ink fixtures (ink file format)
+tests/capi/             the C ABI used from plain C
 tools/                  generators (symbol table), model fetch and quantize
 CMakeLists.txt          top-level build: Corrosion for Rust, CPack, CTest
 ```
@@ -86,7 +90,8 @@ ibus engine inktex            # select it; switch back with your usual engine
 ### Languages and toolchains
 - **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`,
   `rust-version` in `Cargo.toml` is the minimum supported version. `unsafe`
-  is denied workspace-wide; the C ABI module will be the one exception.
+  is denied workspace-wide; `inktex-capi` is the one exception, and uses
+  it only to dereference handles crossing the boundary.
 - **C++:** C++20 or newer (`CMAKE_CXX_STANDARD 20`, no extensions).
 - **Dependencies:** prefer crates Debian already packages, with version
   floors no higher than Debian's (see `doc/design/packaging.md`). Anything

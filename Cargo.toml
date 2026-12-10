@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/inktex-core", "crates/inktex-ibus", "crates/inktex-recognizer"]
+members = ["crates/inktex-core", "crates/inktex-ibus", "crates/inktex-recognizer", "crates/inktex-capi"]
 
 [workspace.package]
 version = "0.1.0"

@@ -20,7 +20,62 @@ else()
   set(_features NO_DEFAULT_FEATURES)
 endif()
 corrosion_import_crate(MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
-                       CRATES inktex-ibus inktex-recognizer ${_features})
+                       CRATES inktex-ibus inktex-recognizer inktex-capi
+                       ${_features})
+
+# --- C ABI (crates/inktex-capi): static library + generated header ------
+find_program(CBINDGEN cbindgen)
+if(CBINDGEN)
+  set(INKTEX_CAPI_INCLUDE "${CMAKE_BINARY_DIR}/include")
+  add_custom_command(
+    OUTPUT "${INKTEX_CAPI_INCLUDE}/inktex.h"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${INKTEX_CAPI_INCLUDE}"
+    COMMAND "${CBINDGEN}" --quiet
+            --config "${CMAKE_SOURCE_DIR}/crates/inktex-capi/cbindgen.toml"
+            --output "${INKTEX_CAPI_INCLUDE}/inktex.h"
+            "${CMAKE_SOURCE_DIR}/crates/inktex-capi"
+    DEPENDS "${CMAKE_SOURCE_DIR}/crates/inktex-capi/src/lib.rs"
+            "${CMAKE_SOURCE_DIR}/crates/inktex-capi/cbindgen.toml"
+    COMMENT "Generating inktex.h")
+  add_custom_target(inktex_capi_header DEPENDS "${INKTEX_CAPI_INCLUDE}/inktex.h")
+  add_library(inktex-capi INTERFACE)
+  target_include_directories(inktex-capi INTERFACE "${INKTEX_CAPI_INCLUDE}")
+  target_link_libraries(inktex-capi INTERFACE inktex_capi)
+  add_dependencies(inktex-capi inktex_capi_header)
+endif()
+
+# --- fcitx5 addon (frontends/fcitx5) -------------------------------------
+set(INKTEX_FCITX5 AUTO CACHE STRING "Build the fcitx5 addon (ON, OFF, AUTO)")
+if(NOT INKTEX_FCITX5 STREQUAL "OFF")
+  find_package(Fcitx5Core 5.1 QUIET)
+  if(Fcitx5Core_FOUND AND CBINDGEN)
+    set(_fcitx5 ON)
+  elseif(INKTEX_FCITX5 STREQUAL "ON")
+    message(FATAL_ERROR "INKTEX_FCITX5=ON needs fcitx5 development files and cbindgen")
+  endif()
+endif()
+if(_fcitx5)
+  add_library(inktex-fcitx5 MODULE frontends/fcitx5/engine.cpp)
+  set_target_properties(inktex-fcitx5 PROPERTIES PREFIX "lib"
+                        CXX_VISIBILITY_PRESET hidden
+                        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/fcitx5")
+  target_link_libraries(inktex-fcitx5 PRIVATE Fcitx5::Core inktex-capi)
+  # Keep the Rust library's symbols private to the module.
+  target_link_options(inktex-fcitx5 PRIVATE "LINKER:--exclude-libs,ALL")
+  configure_file(frontends/fcitx5/inktex-addon.conf.in
+                 "${CMAKE_BINARY_DIR}/fcitx5/addon/inktex.conf" @ONLY)
+  configure_file(frontends/fcitx5/inktex-im.conf
+                 "${CMAKE_BINARY_DIR}/fcitx5/inputmethod/inktex.conf" COPYONLY)
+  install(TARGETS inktex-fcitx5
+          LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/fcitx5"
+          COMPONENT fcitx5)
+  install(FILES "${CMAKE_BINARY_DIR}/fcitx5/addon/inktex.conf"
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/fcitx5/addon"
+          COMPONENT fcitx5)
+  install(FILES "${CMAKE_BINARY_DIR}/fcitx5/inputmethod/inktex.conf"
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/fcitx5/inputmethod"
+          COMPONENT fcitx5)
+endif()
 
 # --- IBus frontend -------------------------------------------------------
 set(INKTEX_IBUS_EXEC "${CMAKE_INSTALL_FULL_LIBEXECDIR}/inktex-ibus")
@@ -102,6 +157,37 @@ if(BUILD_TESTING)
       set_tests_properties("man_${_name}" PROPERTIES LABELS unit
                            FAIL_REGULAR_EXPRESSION "warning|error|style")
     endforeach()
+  endif()
+
+  if(CBINDGEN)
+    enable_language(C)
+    add_executable(capi_test tests/capi/capi_test.c)
+    target_link_libraries(capi_test PRIVATE inktex-capi)
+    set_target_properties(capi_test PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+    add_test(NAME capi_c COMMAND capi_test)
+    set_tests_properties(capi_c PROPERTIES LABELS unit)
+  endif()
+
+  if(_fcitx5)
+    find_package(Fcitx5ModuleTestFrontend QUIET)
+    find_package(Fcitx5Utils QUIET)
+    if(Fcitx5ModuleTestFrontend_FOUND)
+      # fcitx5's own test addons come with its development files; the
+      # test adds InkTeX's descriptors from the build tree (this directory
+      # is used as fcitx5's package data directory).
+      set(_data "${CMAKE_BINARY_DIR}/fcitx5")
+      add_executable(fcitx5_addon_test frontends/fcitx5/test/addon_test.cpp)
+      target_link_libraries(fcitx5_addon_test PRIVATE Fcitx5::Core
+                            Fcitx5::Module::TestFrontend)
+      target_compile_definitions(fcitx5_addon_test PRIVATE
+        INKTEX_TEST_BINARY_DIR="${CMAKE_BINARY_DIR}"
+        INKTEX_ADDON_DIR="${CMAKE_BINARY_DIR}/fcitx5"
+        FCITX5_ADDON_DIR="${FCITX_INSTALL_LIBDIR}/fcitx5"
+        INKTEX_TEST_DATA_DIR="${_data}")
+      add_dependencies(fcitx5_addon_test inktex-fcitx5)
+      add_test(NAME fcitx5_addon COMMAND fcitx5_addon_test)
+      set_tests_properties(fcitx5_addon PROPERTIES LABELS integration TIMEOUT 60)
+    endif()
   endif()
 
   find_package(Python3 COMPONENTS Interpreter)

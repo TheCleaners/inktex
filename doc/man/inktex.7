@@ -3,8 +3,8 @@
 inktex \- input method for mathematics: type LaTeX, get Unicode
 .SH DESCRIPTION
 InkTeX is an input method. It works in any application that accepts text,
-through the desktop's input method framework: IBus on GNOME, and (planned)
-fcitx5 on KDE Plasma and wlroots compositors.
+through the desktop's input method framework: IBus on GNOME, and fcitx5 on
+KDE Plasma and wlroots compositors.
 .PP
 It has two modes:
 .TP
@@ -31,6 +31,17 @@ or select it for the session with
 .RE
 .PP
 Switch back with the desktop's usual input source shortcut.
+.PP
+With fcitx5, add InkTeX in
+.B fcitx5\-configtool
+(or the desktop's input method settings), or select it with
+.PP
+.RS
+.B fcitx5\-remote \-s inktex
+.RE
+.PP
+fcitx5 loads InkTeX into its own process; restart fcitx5 after installing
+or upgrading it.
 .SH TEX MODE
 Outside of a command, keys pass through unchanged: TeX mode does not get in
 the way of ordinary typing.

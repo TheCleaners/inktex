@@ -81,6 +81,17 @@ pub struct Candidate {
     pub command: String,
 }
 
+impl Candidate {
+    /// How a candidate list shows it: the text, then the command as a hint.
+    pub fn label(&self) -> String {
+        if self.command.is_empty() {
+            self.text.clone()
+        } else {
+            format!("{}  {}", self.text, self.command)
+        }
+    }
+}
+
 /// Behaviour switches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TexConfig {
@@ -210,6 +221,22 @@ impl TexMode {
             State::Command { cursor, .. } => *cursor,
             _ => None,
         }
+    }
+
+    /// Index of the first candidate on the page being shown: the page
+    /// holding the highlighted candidate, or the first page.
+    pub fn page_start(&self) -> usize {
+        let page = self.config.page_size.max(1);
+        self.cursor().map_or(0, |i| i / page * page)
+    }
+
+    /// Commits candidate `index` of the page being shown (candidate lists
+    /// report clicks relative to the visible page).
+    pub fn select_on_page(&mut self, index: usize) -> Option<String> {
+        if index >= self.config.page_size.max(1) {
+            return None;
+        }
+        self.select(self.page_start() + index)
     }
 
     /// Ends any composition, returning its text unconverted (for example on

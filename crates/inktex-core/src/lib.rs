@@ -5,6 +5,7 @@
 //! what comes back. See `doc/design/architecture.md`.
 
 pub mod ink;
+pub mod keysym;
 pub mod render;
 pub mod symbols;
 pub mod tex;

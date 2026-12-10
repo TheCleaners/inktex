@@ -85,13 +85,7 @@ impl Engine {
             .tex
             .candidates()
             .into_iter()
-            .map(|c| {
-                if c.command.is_empty() {
-                    c.text
-                } else {
-                    format!("{}  {}", c.text, c.command)
-                }
-            })
+            .map(|c| c.label())
             .collect();
         let state = (!candidates.is_empty()).then(|| (candidates, self.tex.cursor()));
         if state != self.shown_candidates {
@@ -143,7 +137,8 @@ impl Engine {
         _state: u32,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
-        let commit = self.tex.select(index as usize).unwrap_or_default();
+        // IBus reports the index on the visible page.
+        let commit = self.tex.select_on_page(index as usize).unwrap_or_default();
         Ok(self.sync(&emitter, &commit).await?)
     }
 

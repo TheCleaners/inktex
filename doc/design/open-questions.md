@@ -13,7 +13,6 @@ experiment yet. Each one is listed with how it will be settled.
 | Does the GNOME Shell extension pad keep application focus across apps (GTK, Qt, Electron, XWayland)? | GNOME pad viability | Milestone 4 prototype |
 | Does KWin honor `keyboard_interactivity = none` for layer surfaces that receive pointer and touch input? | KDE pad viability | Milestone 4 prototype |
 | Does Mutter respect `accept-focus = false` for XWayland windows? | Possible simpler GNOME fallback | Quick test |
-| Does fcitx5 support out-of-process engines? | Whether the fcitx5 frontend must be C++ in-process | Check the fcitx5 source |
 | Can ONNX Runtime's WebGPU provider be built and shipped as an add-on runtime? | Choice of cross-vendor GPU route | Build experiment |
 | Which NPU runtimes support a split encoder (NPU) / decoder (CPU) setup on Linux? | NPU tier feasibility | Test on Intel and AMD NPU hardware |
 | Can the default model be trained without non-commercial data and still be good enough? | Licensing of the default install | Ablation without MathWriting |

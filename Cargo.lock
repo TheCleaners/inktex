@@ -353,6 +353,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "inktex-capi"
+version = "0.1.0"
+dependencies = [
+ "inktex-core",
+]
+
+[[package]]
 name = "inktex-core"
 version = "0.1.0"
 dependencies = [

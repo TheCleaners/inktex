@@ -34,9 +34,19 @@
   - stroke data types and normalization, and rendering strokes to an image
     for recognition
   - the client side of the recognizer protocol
-- It exposes a C ABI generated with cbindgen. This ABI is what the C++, Swift
-  and Kotlin frontends link against. uniffi bindings can be added later for
-  Kotlin and Swift.
+- It is reached from other languages through a C ABI, the `inktex-capi`
+  crate: a static library plus a header generated with cbindgen
+  (`inktex.h`, functions `inktex_tex_*`). The C++, Swift and Kotlin
+  frontends link against it. uniffi bindings can be added later for Kotlin
+  and Swift.
+- The C ABI hands out opaque handles (`InktexTex *`), one per input
+  context, freed by the caller. Strings it returns are owned by the handle
+  and valid until the next call that changes it. Null handles are accepted
+  and do nothing. It is the one crate allowed `unsafe`.
+- Decisions frontends would otherwise each make live in the core: keysym
+  translation (`keysym.rs`), the candidate label format, and which page of
+  candidates is visible (`page_start`, `select_on_page`; candidate lists
+  report clicks relative to the visible page).
 
 ### Frontends
 - Each frontend is a thin adapter. It turns framework events (key press, focus
@@ -45,9 +55,13 @@
 - **inktex-ibus** is written in Rust. It speaks the IBus engine D-Bus protocol
   directly using zbus, with no GObject or libibus dependency. librush, an
   existing Rust IBus engine, is the reference for the protocol details.
-- **inktex-fcitx5** is a C++ `InputMethodEngineV2` addon, built as a shared
-  object that fcitx5 loads into its own process. It calls the core through
-  the C ABI.
+- **inktex-fcitx5** is a C++ `InputMethodEngineV2` addon
+  (`frontends/fcitx5/`), built as a shared object that fcitx5 loads into its
+  own process; fcitx5 has no out-of-process engines. It calls the core
+  through the C ABI, keeps one handle per input context as an
+  `InputContextProperty`, and shows only the visible page of candidates,
+  since paging belongs to TeX mode. The Rust library's symbols stay private
+  to the module.
 
 ### inktex-recognizer
 - A separate process, started on demand through D-Bus activation. It loads

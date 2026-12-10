@@ -16,17 +16,19 @@ Ink never leaves the machine.
 ## Status
 
 Early development; there is no release yet. TeX mode works as an IBus
-engine. The recognizer turns ink into LaTeX from the command line and over
-D-Bus, on the CPU. The fcitx5 frontend and the drawing pads, which make ink
-mode usable as an input method, are next (see the
+engine and as a fcitx5 addon. The recognizer turns ink into LaTeX from the command line and over
+D-Bus, on the CPU. The drawing pads, which make ink mode usable as an input
+method, are next (see the
 [milestones](doc/design/README.md#milestones)).
 
 ## Building
 
 Requirements: CMake 3.25+, Corrosion, a Rust toolchain (the version is
 pinned in `rust-toolchain.toml`), IBus for the IBus engine, and ONNX Runtime
-(`libonnxruntime-dev` on Debian) for the recognizer. Configure with
-`-DINKTEX_ONNXRUNTIME=OFF` to build without ONNX Runtime.
+(`libonnxruntime-dev` on Debian) for the recognizer. The fcitx5 addon needs
+fcitx5's development files (`libfcitx5core-dev`, `fcitx5-modules-dev`) and
+cbindgen, and is built when they are found (`-DINKTEX_FCITX5=ON|OFF|AUTO`).
+Configure with `-DINKTEX_ONNXRUNTIME=OFF` to build without ONNX Runtime.
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -41,6 +43,10 @@ To try TeX mode in a running IBus session, without installing:
 cargo run -p inktex-ibus    # registers with the running ibus-daemon
 ibus engine inktex          # then type \alpha, x^2, \hat{x}, …
 ```
+
+To try the fcitx5 addon, install it (`cmake --install build`, to the same
+prefix as fcitx5, usually `/usr`), restart fcitx5, and add InkTeX in
+`fcitx5-configtool`.
 
 To try recognition, fetch the TexTeller model (about 1.3 GB, Apache-2.0)
 and recognize the sample ink:
