@@ -11,7 +11,7 @@ RUN dnf -y install --setopt=install_weak_deps=False \
         gtk4-devel gtk4-layer-shell-devel \
         onnxruntime-devel \
         dbus-daemon dbus-tools python3 python3-gobject gobject-introspection gtk4 \
-        sway wtype grim python3-pywayland wayland-devel \
+        sway grim python3-pywayland wayland-devel \
         kwin plasma-wayland-protocols \
     && dnf clean all
 

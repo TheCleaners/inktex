@@ -1,34 +1,44 @@
 #!/usr/bin/env python3
 """The fcitx5 addon end to end under a real Wayland compositor.
 
-1. Headless sway (no outputs, no input devices) on a private runtime dir.
-2. fcitx5 as sway's input method (input-method-v2), with only the Wayland
-   frontends, the keyboard engine and InkTeX loaded from the build tree.
+1. A headless compositor on a private runtime dir: sway (wlroots; fcitx5
+   speaks input-method-v2 to it) or KWin (Plasma's; it starts fcitx5
+   itself, which speaks input-method-v1 to it).
+2. fcitx5 with only its D-Bus module, the Wayland frontends, the keyboard
+   engine and InkTeX loaded from the build tree.
 3. A GTK4 window with a text entry, the "application" (text-input-v3).
-4. Keys typed with wtype (virtual-keyboard-v1) travel through sway, are
-   grabbed by fcitx5, and InkTeX's commits arrive in the entry.
+4. Keys go in as a user's would, through the compositor, by key code on a
+   US layout: from one virtual keyboard and pointer for the whole test on
+   sway (wlrinput.py), through KWin's fake input on KWin (fakeinput.py).
+   fcitx5 grabs them, and InkTeX's commits arrive in the entry.
 5. With a pad and a recognizer given: the pad (wlr-layer-shell) opens
-   without taking keyboard focus, a virtual pointer draws on it, the stub
-   recognizer answers, and clicking the candidate commits it through
-   fcitx5 (org.inktex.Frontend1) into the entry. Text committed while no
-   entry has focus is held until the entry is focused again.
+   without taking keyboard focus, a pointer draws on it (and on KWin a
+   finger), the stub recognizer answers, and clicking the candidate
+   commits it through fcitx5 (org.inktex.Frontend1) into the entry. Text
+   committed while no entry has focus is held until the entry is focused
+   again.
 
-Skips (exit 77) without sway, fcitx5, wtype or the GTK4 GI bindings; the
-pad part also needs pywayland.
+Skips (exit 77) when the compositor, fcitx5, the GTK4 GI bindings or
+pywayland are missing, and on KWin without its fake-input.xml
+(plasma-wayland-protocols).
 
-Usage: fcitx5_wayland_test.py <build dir with fcitx5/> <fcitx5 addon dir>
+Usage: fcitx5_wayland_test.py sway|kwin <build dir with fcitx5/> <fcitx5 addon dir>
                               [<inktex-pad> <inktex-recognizer>]
 """
 import ast
 import glob
-import select
-import time
 import os
+import select
 import subprocess
 import sys
 import textwrap
+import time
 
 import inktest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FCITX5_ARGS = ["--disable=all", "--enable=dbus,wayland,waylandim,keyboard,inktex",
+               "--verbose=*=4,inktex=5"]
 
 PROBE = r"""
 import sys
@@ -105,13 +115,114 @@ Layout=
 """
 
 
+class Input:
+    """Keys, pointer and touch, sent through the compositor."""
+
+    def __init__(self, compositor, work, log):
+        self.compositor, self.work, self.log = compositor, work, log
+        self.helper = None
+        self.has_touch = compositor == "kwin"
+        self.script = "fakeinput.py" if compositor == "kwin" else "wlrinput.py"
+
+    def attach(self):
+        """Adds the devices to the seat, before the clients start, as real
+        devices would be: a device added later reaches a client only once it
+        has bound it, events before that are lost, and a window refocused
+        while the seat has no keyboard never gets keyboard focus."""
+        self.helper = inktest.start(
+            [sys.executable, "-I", os.path.join(HERE, self.script),
+             os.path.join(self.work, "input-protocols")],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(self.log, "a"),
+            text=True)
+        if self.helper.stdout.readline().strip() != "ready":
+            raise TimeoutError("the input helper did not start")
+
+    def send(self, cmd):
+        self.helper.stdin.write(cmd + "\n")
+        self.helper.stdin.flush()
+        if self.helper.stdout.readline().strip() != "ok":
+            raise TimeoutError(f"the input helper failed on {cmd!r}")
+
+    def type(self, text):
+        self.send(f"type {text}")
+
+    def key(self, name):
+        self.send(f"key {name}")
+
+    def close(self):
+        if self.helper is not None:
+            self.helper.stdin.write("quit\n")
+            self.helper.stdin.close()
+            self.helper.wait(timeout=10)
+
+
+def protocol_file(name):
+    path = os.path.join("/usr/share/plasma-wayland-protocols", name)
+    return path if os.path.exists(path) else None
+
+
+def start_sway(work, logs, fcitx_env):
+    """Headless sway, then fcitx5 as its input method."""
+    run = os.environ["XDG_RUNTIME_DIR"]
+    conf = os.path.join(work, "sway.conf")
+    with open(conf, "w") as f:
+        f.write("output * resolution 800x600\n")
+    sway_env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
+                    WLR_LIBINPUT_NO_DEVICES="1")
+    sway = inktest.start(["sway", "-c", conf], env=sway_env,
+                         stdout=subprocess.DEVNULL, stderr=open(logs["compositor"], "w"))
+    wait_for_socket(sway, "sway")
+    os.environ["SWAYSOCK"] = inktest.wait_for(
+        lambda: next(iter(glob.glob(os.path.join(run, "sway-ipc.*.sock"))), None),
+        what="sway's IPC socket")
+    env = dict(fcitx_env, WAYLAND_DISPLAY=os.environ["WAYLAND_DISPLAY"])
+    return inktest.start(["fcitx5", *FCITX5_ARGS], env=env,
+                         stdout=subprocess.DEVNULL, stderr=open(logs["fcitx5"], "w"))
+
+
+def start_kwin(work, logs, fcitx_env):
+    """Headless KWin, which starts fcitx5 as its input method, as Plasma does."""
+    im = os.path.join(work, "fcitx5-im.sh")
+    with open(im, "w") as f:
+        f.write("#!/bin/sh\n")
+        for var in ("FCITX_ADDON_DIRS", "XDG_DATA_DIRS", "LD_PRELOAD", "ASAN_OPTIONS"):
+            if var in fcitx_env:
+                f.write(f"export {var}='{fcitx_env[var]}'\n")
+        f.write(f"exec fcitx5 {' '.join(repr(a) for a in FCITX5_ARGS)} "
+                f">/dev/null 2>>{logs['fcitx5']}\n")
+    os.chmod(im, 0o755)
+    kwin = inktest.start(
+        ["kwin_wayland", "--virtual", "--width", "800", "--height", "600",
+         "--socket", "wayland-inktex", "--no-lockscreen", "--no-global-shortcuts",
+         "--inputmethod", im],
+        env=dict(os.environ, KWIN_COMPOSE="Q"),
+        stdout=subprocess.DEVNULL, stderr=open(logs["compositor"], "w"))
+    wait_for_socket(kwin, "KWin")
+    return kwin  # fcitx5 lives and dies with it
+
+
+def wait_for_socket(proc, name):
+    run = os.environ["XDG_RUNTIME_DIR"]
+
+    def socket():
+        if proc.poll() is not None:
+            return "exited"
+        names = [n for n in os.listdir(run)
+                 if n.startswith("wayland-") and not n.endswith(".lock")]
+        return names[0] if names else None
+    display = inktest.wait_for(socket, what=f"{name}'s Wayland socket")
+    if display == "exited":
+        inktest.fail(f"{name} exited at startup")
+    os.environ["WAYLAND_DISPLAY"] = display
+
+
 def main():
-    if len(sys.argv) not in (3, 5):
+    if len(sys.argv) not in (4, 6) or sys.argv[1] not in ("sway", "kwin"):
         sys.exit(__doc__)
-    build, addon_dir = (os.path.abspath(a) for a in sys.argv[1:3])
-    pad_bin, recognizer = ([os.path.abspath(a) for a in sys.argv[3:5]]
-                           if len(sys.argv) == 5 else (None, None))
-    inktest.require("sway", "fcitx5", "wtype")
+    compositor = sys.argv[1]
+    build, addon_dir = (os.path.abspath(a) for a in sys.argv[2:4])
+    pad_bin, recognizer = ([os.path.abspath(a) for a in sys.argv[4:6]]
+                           if len(sys.argv) == 6 else (None, None))
     try:
         import gi
         gi.require_version("Gtk", "4.0")
@@ -121,14 +232,19 @@ def main():
     try:
         import pywayland  # noqa: F401
     except ImportError:
-        print("note  no pywayland: skipping the pad checks", file=sys.stderr)
-        pad_bin = None
+        inktest.skip("no pywayland, for the input devices")
+    if compositor == "sway":
+        inktest.require("sway", "fcitx5")
+    else:
+        inktest.require("kwin_wayland", "fcitx5")
+        if not protocol_file("fake-input.xml"):
+            inktest.skip("no fake-input.xml (plasma-wayland-protocols)")
 
     work = inktest.isolate()
     services = os.path.join(work, "services")
     os.makedirs(services)
     logs = {name: os.path.join(work, f"{name}.log")
-            for name in ("sway", "fcitx5", "probe", "wtype", "pad", "recognizer")}
+            for name in ("compositor", "fcitx5", "probe", "input", "pad", "recognizer")}
     if pad_bin:
         # The stub recognizer, started by D-Bus activation like the real one.
         wrapper = os.path.join(work, "recognizer.sh")
@@ -139,7 +255,6 @@ def main():
         with open(os.path.join(services, "org.inktex.Recognizer.service"), "w") as f:
             f.write(f"[D-BUS Service]\nName=org.inktex.Recognizer\nExec={wrapper}\n")
     inktest.private_session_bus(work, service_dirs=[services])
-    run = os.environ["XDG_RUNTIME_DIR"]
     for var in ("WAYLAND_DISPLAY", "DISPLAY", "SWAYSOCK", "GTK_IM_MODULE",
                 "QT_IM_MODULE", "XMODIFIERS"):
         os.environ.pop(var, None)
@@ -147,36 +262,7 @@ def main():
         open(path, "a").close()
     inktest.show_logs_on_failure(*logs.values())
 
-    # sway, headless.
-    conf = os.path.join(work, "sway.conf")
-    with open(conf, "w") as f:
-        f.write("output * resolution 800x600\n")
-    sway_env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
-                    WLR_LIBINPUT_NO_DEVICES="1")
-    sway = inktest.start(["sway", "-c", conf], env=sway_env,
-                         stdout=subprocess.DEVNULL, stderr=open(logs["sway"], "w"))
-
-    def socket():
-        if sway.poll() is not None:
-            return "exited"
-        names = [n for n in os.listdir(run)
-                 if n.startswith("wayland-") and not n.endswith(".lock")]
-        return names[0] if names else None
-    display = inktest.wait_for(socket, what="sway's Wayland socket")
-    if display == "exited":
-        inktest.fail("sway exited at startup")
-    os.environ["WAYLAND_DISPLAY"] = display
-    os.environ["SWAYSOCK"] = inktest.wait_for(
-        lambda: next(iter(glob.glob(os.path.join(run, "sway-ipc.*.sock"))), None),
-        what="sway's IPC socket")
-
-    # A keyboard that stays: without devices the seat has a keyboard only
-    # while some wtype runs, and a window refocused without one never gets
-    # keyboard focus, so its text input stays off. A wtype that only sleeps
-    # keeps one attached, as a real keyboard would be.
-    inktest.start(["wtype", "-s", "3600000"], stderr=open(logs["wtype"], "a"))
-
-    # fcitx5, with InkTeX as the only input method.
+    # fcitx5's configuration: InkTeX as the only input method.
     profile_dir = os.path.join(os.environ["XDG_CONFIG_HOME"], "fcitx5")
     os.makedirs(profile_dir)
     with open(os.path.join(profile_dir, "profile"), "w") as f:
@@ -190,10 +276,9 @@ def main():
     preload = os.environ.get("INKTEX_TEST_FCITX5_PRELOAD")
     if preload:
         fcitx_env.update(LD_PRELOAD=preload, ASAN_OPTIONS="detect_leaks=0")
-    fcitx = inktest.start(
-        ["fcitx5", "--disable=all",
-         "--enable=dbus,wayland,waylandim,keyboard,inktex", "--verbose=*=4,inktex=5"],
-        env=fcitx_env, stdout=subprocess.DEVNULL, stderr=open(logs["fcitx5"], "w"))
+
+    start = start_sway if compositor == "sway" else start_kwin
+    fcitx = start(work, logs, fcitx_env)
 
     def log_has(name, text):
         with open(logs[name]) as f:
@@ -202,6 +287,9 @@ def main():
                      or fcitx.poll() is not None, timeout=20, what="fcitx5 loading InkTeX")
     if fcitx.poll() is not None:
         inktest.fail("fcitx5 exited at startup")
+
+    keys = Input(compositor, work, logs["input"])
+    keys.attach()
 
     # The application.
     probe_py = os.path.join(work, "probe.py")
@@ -217,12 +305,10 @@ def main():
         out.until(lambda line: line == "READY", "the probe window")
         return out
     probe = start_probe()
+    inktest.wait_for(lambda: log_has("fcitx5", "focus in org.inktex.Probe"), timeout=15,
+                     what="fcitx5 seeing the entry focused")
 
     checks = inktest.Checks()
-
-    def typed(text):
-        subprocess.run(["wtype", text], check=True, timeout=10,
-                       stderr=open(logs["wtype"], "a"))
 
     def text_is(want):
         return lambda line: line == f"TEXT {want!r}"
@@ -232,45 +318,32 @@ def main():
         return ast.literal_eval(texts[-1][5:]) if texts else ""
 
     try:
-        typed("\\alpha ")
+        keys.type("\\alpha ")
         probe.until(text_is("α "), "α in the entry")
         checks.eq("\\alpha commits α", last_text(), "α ")
-        typed("x^2")
+        keys.type("x^2")
         probe.until(text_is("α x²"), "x² in the entry")
         checks.eq("x^2 commits x²", last_text(), "α x²")
         # Keys TeX mode does not take are forwarded to the application.
-        typed(" ab")
+        keys.type(" ab")
         probe.until(text_is("α x² ab"), "plain keys in the entry")
         checks.eq("plain keys pass through", last_text(), "α x² ab")
         # Escape gives the literal command.
-        subprocess.run(["wtype", "\\be", "-k", "Escape"], check=True, timeout=10)
+        keys.type("\\be")
+        keys.key("Escape")
         probe.until(text_is("α x² ab\\be"), "the literal command")
         checks.eq("escape commits the literal text", last_text(), "α x² ab\\be")
         if pad_bin:
-            pad_checks(checks, work, logs, gtk_env, pad_bin, probe, typed, text_is,
+            pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
                        last_text, start_probe, log_has)
     except TimeoutError as e:
         checks.true(str(e), False)
+    keys.close()
     checks.exit()
 
 
-def window_rect(title):
-    """Where sway shows the window with this title, as x, y, w, h."""
-    import json
-    tree = json.loads(subprocess.run(["swaymsg", "-t", "get_tree"], check=True,
-                                     capture_output=True, text=True, timeout=10).stdout)
-    nodes = [tree]
-    while nodes:
-        node = nodes.pop()
-        if node.get("name") == title and node.get("type") == "con":
-            r = node["rect"]
-            return r["x"], r["y"], r["width"], r["height"]
-        nodes += node.get("nodes", []) + node.get("floating_nodes", [])
-    raise TimeoutError(f"no window titled {title!r}")
-
-
-def pad_checks(checks, work, logs, gtk_env, pad_bin, probe, typed, text_is, last_text,
-               start_probe, log_has):
+def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
+               last_text, start_probe, log_has):
     pad_proc = inktest.start([pad_bin], env=dict(gtk_env, INKTEX_DEBUG="1"),
                              stdout=subprocess.PIPE, stderr=open(logs["pad"], "w"))
     pad = Lines(pad_proc, "the pad")
@@ -284,46 +357,34 @@ def pad_checks(checks, work, logs, gtk_env, pad_bin, probe, typed, text_is, last
 
     # The entry keeps the keyboard while the pad is open.
     before = last_text()
-    typed("z")
+    keys.type("z")
     probe.until(text_is(before + "z"), "typing with the pad open")
     checks.eq("the pad leaves keyboard focus with the application", last_text(),
               before + "z")
 
-    vp = subprocess.Popen([sys.executable, "-I",
-                           os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                        "vpointer.py"),
-                           os.path.join(work, "vpointer")],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-
-    def pointer(cmd):
-        vp.stdin.write(cmd + "\n")
-        vp.stdin.flush()
-        if vp.stdout.readline().strip() != "ok":
-            raise TimeoutError(f"the virtual pointer failed on {cmd!r}")
-
-    x, y, w, h = canvas
     # One stroke, a diagonal line across the middle of the canvas.
-    pointer(f"move {x + w // 4} {y + h // 4}")
-    pointer("down")
+    x, y, w, h = canvas
+    keys.send(f"move {x + w // 4} {y + h // 4}")
+    keys.send("down")
     for i in range(1, 11):
-        pointer(f"move {x + w // 4 + i * w // 20} {y + h // 4 + i * h // 20}")
-    pointer("up")
+        keys.send(f"move {x + w // 4 + i * w // 20} {y + h // 4 + i * h // 20}")
+    keys.send("up")
     pad.until(lambda line: line.startswith("inktex-pad: stroke "), "the stroke")
     status = pad.until(lambda line: line.startswith("inktex-pad: status Ready"),
                        "candidates", timeout=30)
     checks.true("the drawn stroke is recognized", "\\\\stub{" in status)
-    # For looking at the pad: INKTEX_TEST_SCREENSHOT=out.png (needs grim).
+    # For looking at the pad: INKTEX_TEST_SCREENSHOT=out.png (sway; needs grim).
     shot = os.environ.get("INKTEX_TEST_SCREENSHOT")
-    if shot:
+    if shot and compositor == "sway":
         time.sleep(0.2)
         subprocess.run(["grim", shot], check=False, timeout=10)
 
     # Clicking the candidate commits it to the entry through fcitx5.
     bx, by, bw, bh = geometry("candidate0")
     before = last_text()
-    pointer(f"move {bx + bw // 2} {by + bh // 2}")
-    pointer("down")
-    pointer("up")
+    keys.send(f"move {bx + bw // 2} {by + bh // 2}")
+    keys.send("down")
+    keys.send("up")
     committed = before + "\\stub{"
     probe.until(lambda line: line.startswith("TEXT ")
                 and ast.literal_eval(line[5:]).startswith(committed),
@@ -333,15 +394,26 @@ def pad_checks(checks, work, logs, gtk_env, pad_bin, probe, typed, text_is, last
     checks.true("the commit went through the frontend",
                 any("via frontend" in line for line in pad.lines))
     after_commit = last_text()
-    typed("q")
+    keys.type("q")
     probe.until(text_is(after_commit + "q"), "typing after the commit")
     checks.eq("the entry keeps focus after a commit", last_text(), after_commit + "q")
 
+    if keys.has_touch:
+        # A finger draws too.
+        pad.forget()
+        keys.send(f"touch-down {x + w // 4} {y + h // 2}")
+        for i in range(1, 11):
+            keys.send(f"touch-move {x + w // 4 + i * w // 20} {y + h // 2}")
+        keys.send("touch-up")
+        pad.until(lambda line: line.startswith("inktex-pad: status Ready"),
+                  "candidates for the touch stroke", timeout=30)
+        checks.true("a touch stroke is recognized", True)
+
     # No focused entry: the frontend holds the text for the entry used last
-    # and commits it when it is focused again.
-    # The plain window takes the keyboard; wait until fcitx5 knows, since
-    # that travels from sway separately.
-    start_probe("plain")
+    # and commits it when it is focused again. A window without text input
+    # takes the keyboard; wait until fcitx5 knows, since that travels from
+    # the compositor separately.
+    plain = start_probe("plain")
     inktest.wait_for(lambda: log_has("fcitx5", "focus out org.inktex.Probe"),
                      what="fcitx5 seeing the entry lose focus")
     before = last_text()
@@ -352,19 +424,10 @@ def pad_checks(checks, work, logs, gtk_env, pad_bin, probe, typed, text_is, last
                   Gio.DBusCallFlags.NONE, 5000, None)
     time.sleep(0.3)
     checks.eq("nothing is committed while no entry has focus", last_text(), before)
-    # Back to the entry as a user goes back: a click into it, at the right
-    # (the cursor stays at the end), below sway's title bar and above the
-    # pad.
-    x, y, w, _ = window_rect("inktex-probe")
-    pointer(f"move {x + w - 10} {y + 60}")
-    pointer("down")
-    pointer("up")
+    # Closing that window gives the keyboard back to the entry.
+    plain.proc.terminate()
     probe.until(text_is(before + "held"), "the held text")
     checks.eq("held text is committed on refocus", last_text(), before + "held")
-
-    vp.stdin.write("quit\n")
-    vp.stdin.close()
-    vp.wait(timeout=10)
 
 
 if __name__ == "__main__":

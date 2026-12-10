@@ -282,20 +282,23 @@ if(BUILD_TESTING)
       if(_pad_crate)
         set(_pad_args $<TARGET_FILE:inktex-pad> $<TARGET_FILE:inktex-recognizer>)
       endif()
-      add_test(NAME fcitx5_wayland
-               COMMAND "${Python3_EXECUTABLE}" "${_it}/fcitx5_wayland_test.py"
-                       "${CMAKE_BINARY_DIR}" "$<TARGET_FILE_DIR:Fcitx5::Core>/fcitx5"
-                       ${_pad_args})
-      set_tests_properties(fcitx5_wayland PROPERTIES
-                           LABELS integration TIMEOUT 120 SKIP_RETURN_CODE 77)
-      # A sanitized addon loads into the system's fcitx5 only with the
-      # sanitizer runtime preloaded.
-      if(INKTEX_SANITIZE MATCHES "address")
-        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libasan.so
-                        OUTPUT_VARIABLE _libasan OUTPUT_STRIP_TRAILING_WHITESPACE)
-        set_property(TEST fcitx5_wayland APPEND PROPERTY ENVIRONMENT
-                     "INKTEX_TEST_FCITX5_PRELOAD=${_libasan}")
-      endif()
+      foreach(_compositor sway kwin)
+        add_test(NAME fcitx5_${_compositor}
+                 COMMAND "${Python3_EXECUTABLE}" "${_it}/fcitx5_wayland_test.py"
+                         ${_compositor}
+                         "${CMAKE_BINARY_DIR}" "$<TARGET_FILE_DIR:Fcitx5::Core>/fcitx5"
+                         ${_pad_args})
+        set_tests_properties(fcitx5_${_compositor} PROPERTIES
+                             LABELS integration TIMEOUT 120 SKIP_RETURN_CODE 77)
+        # A sanitized addon loads into the system's fcitx5 only with the
+        # sanitizer runtime preloaded.
+        if(INKTEX_SANITIZE MATCHES "address")
+          execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libasan.so
+                          OUTPUT_VARIABLE _libasan OUTPUT_STRIP_TRAILING_WHITESPACE)
+          set_property(TEST fcitx5_${_compositor} APPEND PROPERTY ENVIRONMENT
+                       "INKTEX_TEST_FCITX5_PRELOAD=${_libasan}")
+        endif()
+      endforeach()
     endif()
     if(INKTEX_ONNXRUNTIME)
       # Needs an installed model (tools/fetch-texteller.sh) or

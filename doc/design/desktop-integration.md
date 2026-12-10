@@ -85,9 +85,9 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   both desktops. It sits on the overlay layer, anchored to the bottom edge;
   its buttons never take focus either. Moving it by dragging is not done
   yet.
-- **Verified on sway:** the `fcitx5_wayland` test draws on the pad with a
-  virtual pointer and checks that typing still reaches the application
-  before and after a candidate is committed.
+- **Verified on sway and KWin:** the `fcitx5_sway` and `fcitx5_kwin` tests
+  draw on the pad (on KWin also with a finger) and check that typing still
+  reaches the application before and after a candidate is committed.
 - **Alternative on KDE:** a `zwp_input_panel_v1` surface owned by the input
   method process. This is the path fcitx5-osk uses. It is only available to
   the process KWin launched, so it would mean drawing the pad inside fcitx5.

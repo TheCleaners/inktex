@@ -59,12 +59,11 @@ platform's normal input method machinery.
    Runtime, D-Bus activation, and `bench`.
 3. **fcitx5 addon:** the same core behind fcitx5, tested on KDE Plasma and
    sway. The addon is in place and tested inside fcitx5 and end to end
-   under headless sway; testing under KDE Plasma remains.
+   under headless sway and headless KWin, on Debian and Fedora.
 4. **Drawing pads:** a layer-shell pad for KDE and wlroots, a GNOME Shell
    extension pad for GNOME, and the commit-on-refocus fallback.
    The layer-shell pad and the fcitx5 side are in place and tested under
-   headless sway; IBus's `Frontend1`, the GNOME pad and testing under KDE
-   Plasma remain.
+   headless sway and KWin; IBus's `Frontend1` and the GNOME pad remain.
 5. **InkTeX's own model:** a small recognition model trained for CPU use and
    shaped so that it can also run on an NPU.
 6. **Structured input:** layout analysis, assembly and pad structure

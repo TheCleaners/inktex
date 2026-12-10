@@ -72,13 +72,9 @@ Engine::Engine(fcitx::Instance *instance) : instance_(instance) {
         fcitx::EventWatcherPhase::Default, [this](fcitx::Event &event) {
             auto &focus = static_cast<fcitx::InputContextEvent &>(event);
             auto *ic = focus.inputContext();
-            if (!held_.empty()) {
-                INKTEX_DEBUG() << "focus in " << ic->program() << " ("
-                               << ic->frontendName() << "), holding "
-                               << held_.size() << " bytes for "
-                               << (heldFor_.isValid() ? heldFor_.get()->program()
-                                                      : std::string("(gone)"));
-            }
+            INKTEX_DEBUG() << "focus in " << ic->program() << " ("
+                           << ic->frontendName() << "), holding "
+                           << held_.size() << " bytes";
             // On Wayland a client may get a new context when refocused, and
             // a context that is gone cannot take the text: then the next
             // focused context does.
@@ -175,6 +171,9 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
     const bool handled = inktex_tex_process_key(
         state(ic)->tex(), static_cast<std::uint32_t>(key.sym()),
         modifiers(key.states()));
+    INKTEX_DEBUG() << "key " << key.toString() << " sym 0x" << std::hex
+                   << static_cast<std::uint32_t>(key.sym()) << std::dec
+                   << (handled ? " taken" : " passed");
     // Text to commit comes first, even when the key itself passes on.
     sync(ic);
     if (handled) {

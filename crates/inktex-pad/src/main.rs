@@ -154,6 +154,7 @@ fn build(app: &gtk::Application) {
         let pad = pad.clone();
         drag.connect_drag_begin(move |g, x, y| {
             let mut p = pad.borrow_mut();
+            debug!("drag begin {x:.0} {y:.0}");
             p.start = (x, y);
             let t0 = *p.t0.get_or_insert(g.current_event_time());
             p.current = vec![point(g, t0, x, y)];
