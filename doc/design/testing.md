@@ -33,6 +33,21 @@ Tests run locally with CTest; there is no CI. They fall into two suites:
 - **C++ (fcitx5 addon):** tested inside a real fcitx5 (`fcitx5_addon`,
   below) rather than with mocks; the addon has no logic of its own to unit
   test.
+- **Memory and undefined behaviour:**
+  - C and C++ code (the fcitx5 addon, the C ABI test) builds with
+    sanitizers when configured with `-DINKTEX_SANITIZE=address,undefined`;
+    every test then runs under AddressSanitizer, LeakSanitizer and UBSan,
+    and fails on the first report. Rust code linked into those programs
+    allocates through `malloc`, so a handle leaked across the C ABI is
+    reported with everything it owns.
+  - Without sanitizers, `ctest -L memcheck` runs the same C and C++ test
+    programs under Valgrind (definite and indirect leaks, invalid accesses).
+  - Rust unit tests run under Valgrind with `tools/memcheck.sh`, since
+    Rust's sanitizers need a nightly compiler.
+  - Growth over time: `inktex-recognizer bench --repeat N` reports resident
+    memory after warm-up and its change after N recognitions. Growth that
+    keeps rising with N is a leak; a fixed step is arena warm-up. `perf`
+    and Valgrind's `massif` take it from there.
 - **Rule:** unit tests never start daemons, touch the user's session, or
   need a display. Code that only works against real services belongs in
   the integration suite, so logic is kept out of the D-Bus and framework

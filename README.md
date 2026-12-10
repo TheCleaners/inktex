@@ -92,6 +92,7 @@ The design documents are in [`doc/design/`](doc/design/README.md):
 - [Inference backends](doc/design/inference-backends.md)
 - [Packaging](doc/design/packaging.md)
 - [Testing](doc/design/testing.md)
+- [Extensions](doc/design/extensions.md)
 - [Future platforms](doc/design/platforms.md)
 - [Open questions](doc/design/open-questions.md)
 

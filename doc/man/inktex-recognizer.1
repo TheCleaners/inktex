@@ -54,6 +54,10 @@ Recognize each file once to warm up, then
 .B \-\-repeat
 times, and print the mean time per recognition and where it went:
 preprocessing, encoding, and decoding per output token.
+Also print the resident memory after the warm\-up and how much it changed
+over the timed runs; memory that keeps growing with
+.B \-\-repeat
+points to a leak.
 .TP
 .BI render " ink output"
 Render an ink file to a PNG the way the recognizer sees it, using the

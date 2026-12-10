@@ -36,6 +36,7 @@ platform's normal input method machinery.
 | [architecture.md](architecture.md) | Components, process model, IPC |
 | [input-modes.md](input-modes.md) | How the user interacts with TeX mode and ink mode |
 | [structured-input.md](structured-input.md) | Matrices, multi-line derivations, long proofs and e-ink |
+| [extensions.md](extensions.md) | How others extend InkTeX: data, D-Bus services, sandboxed scripts |
 | [desktop-integration.md](desktop-integration.md) | IBus and fcitx5 frontends, and how the drawing pad avoids taking focus on each desktop |
 | [recognition.md](recognition.md) | Ink-to-LaTeX models, datasets and licensing |
 | [inference-backends.md](inference-backends.md) | CPU, GPU and NPU backends, and how one is selected |

@@ -254,6 +254,7 @@ fn bench(o: &Options) -> Result<(), Error> {
     for path in &o.files {
         let input = read_input(path)?;
         run_input(&mut r, &input, 1)?; // warm-up
+        let rss_before = rss_kib();
         let mut total = Duration::ZERO;
         let mut sums = [0.0f64; 3];
         let mut tokens = 0;
@@ -269,6 +270,16 @@ fn bench(o: &Options) -> Result<(), Error> {
             }
         }
         let n = o.repeat as f64;
+        if let (Some(before), Some(after)) = (rss_before, rss_kib()) {
+            // Steady-state recognition should not grow memory.
+            println!(
+                "{}\tresident {} MiB after warm-up, {:+} KiB after {} runs",
+                path.display(),
+                before / 1024,
+                after as i64 - before as i64,
+                o.repeat
+            );
+        }
         println!(
             "{}\t{:.0} ms total\t(preprocess {:.0}, encode {:.0}, decode {:.0} for {tokens} tokens = {:.1} ms/token)",
             path.display(),
@@ -284,6 +295,19 @@ fn bench(o: &Options) -> Result<(), Error> {
         );
     }
     Ok(())
+}
+
+/// This process's resident memory in KiB (Linux), if known.
+fn rss_kib() -> Option<u64> {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()
 }
 
 fn render_file(o: &Options) -> Result<(), Error> {

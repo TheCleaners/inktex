@@ -12,6 +12,17 @@ include(CTest)
 # The Rust workspace, built by cargo through Corrosion. The toolchain comes
 # from rust-toolchain.toml when rustup is in use.
 find_package(Corrosion 0.5 REQUIRED)
+# Sanitizers for the C and C++ code (fcitx5 addon, C ABI test), e.g.
+# -DINKTEX_SANITIZE=address,undefined. Rust code linked into those
+# binaries allocates through malloc, so LeakSanitizer sees its leaks too.
+set(INKTEX_SANITIZE "" CACHE STRING
+    "Comma-separated sanitizers for C/C++ code (address, undefined, …)")
+if(INKTEX_SANITIZE)
+  add_compile_options(-fsanitize=${INKTEX_SANITIZE} -fno-omit-frame-pointer
+                      -fno-sanitize-recover=all)
+  add_link_options(-fsanitize=${INKTEX_SANITIZE})
+endif()
+
 # The recognizer's ONNX Runtime backend links the system libonnxruntime.
 option(INKTEX_ONNXRUNTIME "Build the ONNX Runtime recognition backend" ON)
 if(INKTEX_ONNXRUNTIME)
@@ -187,6 +198,27 @@ if(BUILD_TESTING)
       add_dependencies(fcitx5_addon_test inktex-fcitx5)
       add_test(NAME fcitx5_addon COMMAND fcitx5_addon_test)
       set_tests_properties(fcitx5_addon PROPERTIES LABELS integration TIMEOUT 60)
+    endif()
+  endif()
+
+  # Memory checks (label memcheck): the C and C++ test programs under
+  # Valgrind. Sanitized builds check them with ASan instead; the two do not
+  # mix. Rust code is checked with `tools/memcheck.sh` (cargo tests under
+  # Valgrind), since Rust's sanitizers need a nightly compiler.
+  find_program(VALGRIND valgrind)
+  if(VALGRIND AND NOT INKTEX_SANITIZE)
+    set(_vg "${VALGRIND}" -q --leak-check=full
+            --show-leak-kinds=definite,indirect
+            --errors-for-leak-kinds=definite,indirect --error-exitcode=99)
+    if(TARGET capi_test)
+      add_test(NAME memcheck_capi_c COMMAND ${_vg} $<TARGET_FILE:capi_test>)
+      set_tests_properties(memcheck_capi_c PROPERTIES LABELS memcheck TIMEOUT 300)
+    endif()
+    if(TARGET fcitx5_addon_test)
+      add_test(NAME memcheck_fcitx5_addon
+               COMMAND ${_vg} $<TARGET_FILE:fcitx5_addon_test>)
+      set_tests_properties(memcheck_fcitx5_addon PROPERTIES
+                           LABELS memcheck TIMEOUT 300)
     endif()
   endif()
 

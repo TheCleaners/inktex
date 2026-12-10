@@ -50,7 +50,18 @@ ctest --test-dir build -L unit          # fast; no daemons
 ctest --test-dir build -L integration   # real daemons; exit 77 = skipped
 cargo test --workspace                  # unit tests without CMake
 cargo clippy --workspace --all-targets  # must be clean
+ctest --test-dir build -L memcheck      # C/C++ tests under Valgrind
+tools/memcheck.sh                       # Rust unit tests under Valgrind
 ```
+
+A sanitizer build checks the C and C++ code with ASan, LSan and UBSan:
+
+```sh
+cmake -S . -B build-asan -G Ninja -DINKTEX_SANITIZE=address,undefined
+cmake --build build-asan && ctest --test-dir build-asan
+```
+
+Run both before changing the C ABI or the fcitx5 addon.
 
 The `recognizer_model` test needs a model: run `tools/fetch-texteller.sh`
 or set `INKTEX_TEST_MODEL` to a model directory; otherwise it is skipped.
