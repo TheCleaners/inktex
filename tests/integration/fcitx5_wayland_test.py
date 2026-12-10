@@ -170,6 +170,12 @@ def main():
         lambda: next(iter(glob.glob(os.path.join(run, "sway-ipc.*.sock"))), None),
         what="sway's IPC socket")
 
+    # A keyboard that stays: without devices the seat has a keyboard only
+    # while some wtype runs, and a window refocused without one never gets
+    # keyboard focus, so its text input stays off. A wtype that only sleeps
+    # keeps one attached, as a real keyboard would be.
+    inktest.start(["wtype", "-s", "3600000"], stderr=open(logs["wtype"], "a"))
+
     # fcitx5, with InkTeX as the only input method.
     profile_dir = os.path.join(os.environ["XDG_CONFIG_HOME"], "fcitx5")
     os.makedirs(profile_dir)
@@ -186,7 +192,7 @@ def main():
         fcitx_env.update(LD_PRELOAD=preload, ASAN_OPTIONS="detect_leaks=0")
     fcitx = inktest.start(
         ["fcitx5", "--disable=all",
-         "--enable=dbus,wayland,waylandim,keyboard,inktex", "--verbose=*=4"],
+         "--enable=dbus,wayland,waylandim,keyboard,inktex", "--verbose=*=4,inktex=5"],
         env=fcitx_env, stdout=subprocess.DEVNULL, stderr=open(logs["fcitx5"], "w"))
 
     def log_has(name, text):
@@ -242,14 +248,29 @@ def main():
         checks.eq("escape commits the literal text", last_text(), "α x² ab\\be")
         if pad_bin:
             pad_checks(checks, work, logs, gtk_env, pad_bin, probe, typed, text_is,
-                       last_text, start_probe)
+                       last_text, start_probe, log_has)
     except TimeoutError as e:
         checks.true(str(e), False)
     checks.exit()
 
 
+def window_rect(title):
+    """Where sway shows the window with this title, as x, y, w, h."""
+    import json
+    tree = json.loads(subprocess.run(["swaymsg", "-t", "get_tree"], check=True,
+                                     capture_output=True, text=True, timeout=10).stdout)
+    nodes = [tree]
+    while nodes:
+        node = nodes.pop()
+        if node.get("name") == title and node.get("type") == "con":
+            r = node["rect"]
+            return r["x"], r["y"], r["width"], r["height"]
+        nodes += node.get("nodes", []) + node.get("floating_nodes", [])
+    raise TimeoutError(f"no window titled {title!r}")
+
+
 def pad_checks(checks, work, logs, gtk_env, pad_bin, probe, typed, text_is, last_text,
-               start_probe):
+               start_probe, log_has):
     pad_proc = inktest.start([pad_bin], env=dict(gtk_env, INKTEX_DEBUG="1"),
                              stdout=subprocess.PIPE, stderr=open(logs["pad"], "w"))
     pad = Lines(pad_proc, "the pad")
@@ -318,8 +339,11 @@ def pad_checks(checks, work, logs, gtk_env, pad_bin, probe, typed, text_is, last
 
     # No focused entry: the frontend holds the text for the entry used last
     # and commits it when it is focused again.
-    plain = start_probe("plain")
-    del plain
+    # The plain window takes the keyboard; wait until fcitx5 knows, since
+    # that travels from sway separately.
+    start_probe("plain")
+    inktest.wait_for(lambda: log_has("fcitx5", "focus out org.inktex.Probe"),
+                     what="fcitx5 seeing the entry lose focus")
     before = last_text()
     from gi.repository import Gio, GLib
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
@@ -328,8 +352,13 @@ def pad_checks(checks, work, logs, gtk_env, pad_bin, probe, typed, text_is, last
                   Gio.DBusCallFlags.NONE, 5000, None)
     time.sleep(0.3)
     checks.eq("nothing is committed while no entry has focus", last_text(), before)
-    subprocess.run(["swaymsg", '[title="inktex-probe"] focus'], check=True,
-                   stdout=subprocess.DEVNULL, timeout=10)
+    # Back to the entry as a user goes back: a click into it, at the right
+    # (the cursor stays at the end), below sway's title bar and above the
+    # pad.
+    x, y, w, _ = window_rect("inktex-probe")
+    pointer(f"move {x + w - 10} {y + 60}")
+    pointer("down")
+    pointer("up")
     probe.until(text_is(before + "held"), "the held text")
     checks.eq("held text is committed on refocus", last_text(), before + "held")
 

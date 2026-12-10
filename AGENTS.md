@@ -38,6 +38,7 @@ dist/                   files installed as-is or after configure_file
 doc/design/             design documents
 doc/man/                manual pages (roff), installed by CMake
 doc/formal/             TLA+ models of concurrent protocols (TLC)
+tests/containers/       Containerfiles for building and testing on other distributions
 tests/integration/      integration tests (Python + gi) and their helpers
   protocols/            Wayland protocol files the helpers need
 tests/data/ink/         labelled ink fixtures (ink file format)
@@ -58,6 +59,10 @@ cargo clippy --workspace --all-targets  # must be clean
 ctest --test-dir build -L memcheck      # C/C++ tests under Valgrind
 tools/memcheck.sh                       # Rust unit tests under Valgrind
 ```
+
+`tools/container-test.sh` runs the build and the whole suite on Fedora in
+a container (see `doc/design/testing.md`); run it before changing build
+files or dependencies.
 
 A sanitizer build checks the C and C++ code with ASan, LSan and UBSan:
 

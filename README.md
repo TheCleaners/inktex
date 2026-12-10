@@ -34,6 +34,8 @@ The drawing pad needs GTK 4 and gtk4-layer-shell (`libgtk-4-dev`,
 `libgtk4-layer-shell-dev`) and is built when they are found
 (`-DINKTEX_PAD=ON|OFF|AUTO`).
 Configure with `-DINKTEX_ONNXRUNTIME=OFF` to build without ONNX Runtime.
+Debian unstable and Fedora 45 are tested; `tools/container-test.sh` builds
+and tests on Fedora in a container.
 
 ```sh
 cmake -S . -B build -G Ninja

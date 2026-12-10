@@ -21,6 +21,9 @@
 namespace inktex {
 namespace {
 
+FCITX_DEFINE_LOG_CATEGORY(inktexLog, "inktex");
+#define INKTEX_DEBUG() FCITX_LOGC(::inktex::inktexLog, Debug)
+
 /// One entry of the candidate list; clicking it commits it.
 class Candidate final : public fcitx::CandidateWord {
 public:
@@ -69,14 +72,28 @@ Engine::Engine(fcitx::Instance *instance) : instance_(instance) {
         fcitx::EventWatcherPhase::Default, [this](fcitx::Event &event) {
             auto &focus = static_cast<fcitx::InputContextEvent &>(event);
             auto *ic = focus.inputContext();
+            if (!held_.empty()) {
+                INKTEX_DEBUG() << "focus in " << ic->program() << " ("
+                               << ic->frontendName() << "), holding "
+                               << held_.size() << " bytes for "
+                               << (heldFor_.isValid() ? heldFor_.get()->program()
+                                                      : std::string("(gone)"));
+            }
             // On Wayland a client may get a new context when refocused, and
             // a context that is gone cannot take the text: then the next
             // focused context does.
             if (!held_.empty() &&
                 (ic == heldFor_.get() || !heldFor_.isValid() || heldAnyContext_)) {
+                INKTEX_DEBUG() << "held text committed to " << ic->program();
                 ic->commitString(std::exchange(held_, {}));
                 heldFor_.unwatch();
             }
+        }));
+    handlers_.emplace_back(instance_->watchEvent(
+        fcitx::EventType::InputContextFocusOut,
+        fcitx::EventWatcherPhase::Default, [](fcitx::Event &event) {
+            auto &focus = static_cast<fcitx::InputContextEvent &>(event);
+            INKTEX_DEBUG() << "focus out " << focus.inputContext()->program();
         }));
     exportService();
 }
@@ -119,6 +136,7 @@ void Engine::commitFromPad(const std::string &text) {
         return;
     }
     if (auto *ic = instance_->lastFocusedInputContext(); ic && ic->hasFocus()) {
+        INKTEX_DEBUG() << "pad commit to focused " << ic->program();
         ic->commitString(text);
         return;
     }
@@ -136,6 +154,8 @@ void Engine::commitFromPad(const std::string &text) {
             "org.inktex.Frontend1.Error.NoTarget",
             "no input context to commit to");
     }
+    INKTEX_DEBUG() << "pad commit held for " << ic->program() << " ("
+                   << ic->frontendName() << ")";
     heldFor_ = ic->watch();
     heldAnyContext_ = ic->frontendName().starts_with("wayland");
     held_ += text;

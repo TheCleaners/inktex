@@ -1,0 +1,25 @@
+# InkTeX's build and test environment on Fedora: builds everything and runs
+# the test suite, including the desktop tests (sway, KWin) headless.
+# Used by tools/container-test.sh.
+FROM registry.fedoraproject.org/fedora:45
+
+RUN dnf -y install --setopt=install_weak_deps=False \
+        cargo rust clippy rustfmt cmake ninja-build gcc-c++ corrosion cbindgen \
+        pkgconf-pkg-config groff valgrind \
+        ibus ibus-devel \
+        fcitx5 fcitx5-devel \
+        gtk4-devel gtk4-layer-shell-devel \
+        onnxruntime-devel \
+        dbus-daemon dbus-tools python3 python3-gobject gobject-introspection gtk4 \
+        sway wtype grim python3-pywayland wayland-devel \
+        kwin plasma-wayland-protocols \
+    && dnf clean all
+
+# The compositors carry cap_sys_nice (realtime scheduling), which a
+# container's capability set lacks, so executing them fails: drop it.
+RUN setcap -r /usr/bin/sway && setcap -r /usr/bin/kwin_wayland
+
+# Tests run as an ordinary user, as on a desktop.
+RUN useradd -m tester
+USER tester
+WORKDIR /home/tester

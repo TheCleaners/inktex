@@ -73,7 +73,10 @@ Each test runs fully isolated from the user's desktop:
 - **Environment:** inherited `IBUS_ADDRESS`, `WAYLAND_DISPLAY` and `DISPLAY`
   are cleared.
 - **Displays:** compositors run headless (`WLR_BACKENDS=headless`,
-  `WLR_RENDERER=pixman`).
+  `WLR_RENDERER=pixman`). A headless seat has no keyboard, and a window
+  that is refocused without one never gets keyboard focus, so its text
+  input stays off: a `wtype` that only sleeps keeps a virtual keyboard
+  attached for the whole test.
 - **Cleanup:** every process a test starts is terminated when the test
   ends, including on exceptions and CTest timeouts.
 
@@ -97,6 +100,20 @@ by line.
 **Stand-ins:** services a test does not need for real are faked (the
 recognizer stub backend, for example), so that each test exercises exactly
 one real component boundary.
+
+## Other distributions
+
+`tools/container-test.sh [distro] [ctest arguments]` builds InkTeX and runs
+the test suite in a container (podman or docker), from
+`tests/containers/<distro>/Containerfile`. The source is mounted read-only;
+the build and Cargo's downloads live in named volumes, so later runs are
+incremental. `fedora` (the default) is Fedora 45 with every test
+dependency, including sway and KWin.
+
+Images may change what they install, not how InkTeX builds: a distribution
+that needs a change to the build or the tests gets it in the source, so
+the same tree builds everywhere. The Fedora image drops `cap_sys_nice`
+from the compositors, which a container cannot grant.
 
 ## Fixtures
 

@@ -21,7 +21,7 @@ def main():
     # A package: the generated module imports the core protocol relatively.
     out = sys.argv[1]
     package = os.path.join(out, "wlrproto")
-    subprocess.run(["pywayland-scanner", "-o", package, "-i", "/usr/share/wayland/wayland.xml",
+    subprocess.run([sys.executable, "-m", "pywayland.scanner", "-o", package, "-i", "/usr/share/wayland/wayland.xml",
                     os.path.join(HERE, "protocols", "wlr-virtual-pointer-unstable-v1.xml")],
                    check=True)
     open(os.path.join(package, "__init__.py"), "w").close()

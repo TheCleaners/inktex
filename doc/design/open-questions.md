@@ -13,7 +13,7 @@ experiment yet. Each one is listed with how it will be settled.
 | What does ibus-daemon do with a commit when no input context is focused? | Correctness of the commit-on-refocus fallback | Test against IBus directly |
 | Does the GNOME Shell extension pad keep application focus across apps (GTK, Qt, Electron, XWayland)? | GNOME pad viability | Milestone 4 prototype |
 | Does KWin honor `keyboard_interactivity = none` for layer surfaces that receive pointer and touch input? (sway does; tested) | KDE pad viability | Milestone 4 prototype |
-| Do some toolkits drop text committed in the same moment as focus-in, so that held text needs a short delay (as IBus's emoji picker uses)? GTK4 under sway takes it at once | Commit-on-refocus reliability | Milestone 4, across toolkits |
+| Do some toolkits drop text committed in the same moment as focus-in, so that held text needs a short delay (as IBus's emoji picker uses)? GTK4 under sway takes it at once, and fcitx5 commits held text at focus-in without a delay. A commit made at the focus-in that a newly added keyboard device triggered was seen dropped, which a real keyboard does not cause | Commit-on-refocus reliability | Milestone 4, across toolkits |
 | Does Mutter respect `accept-focus = false` for XWayland windows? | Possible simpler GNOME fallback | Quick test |
 | Can ONNX Runtime's WebGPU provider be built and shipped as an add-on runtime? | Choice of cross-vendor GPU route | Build experiment |
 | Which NPU runtimes support a split encoder (NPU) / decoder (CPU) setup on Linux? | NPU tier feasibility | Test on Intel and AMD NPU hardware |
