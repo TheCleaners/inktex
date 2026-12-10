@@ -35,6 +35,7 @@ platform's normal input method machinery.
 |---|---|
 | [architecture.md](architecture.md) | Components, process model, IPC |
 | [input-modes.md](input-modes.md) | How the user interacts with TeX mode and ink mode |
+| [structured-input.md](structured-input.md) | Matrices, multi-line derivations, long proofs and e-ink |
 | [desktop-integration.md](desktop-integration.md) | IBus and fcitx5 frontends, and how the drawing pad avoids taking focus on each desktop |
 | [recognition.md](recognition.md) | Ink-to-LaTeX models, datasets and licensing |
 | [inference-backends.md](inference-backends.md) | CPU, GPU and NPU backends, and how one is selected |
@@ -44,8 +45,10 @@ platform's normal input method machinery.
 
 ## Milestones
 
-1. **Core and IBus engine:** the Rust core with TeX mode, behind an IBus
-   engine, working on GNOME.
+1. **Core and IBus engine:** the Rust core and TeX mode, behind an IBus
+   engine, working on GNOME. The core includes the ink document model with
+   its structure extension points (see
+   [structured-input.md](structured-input.md#staging)).
 2. **Recognizer service:** a command-line tool and D-Bus service that turns
    strokes into LaTeX. It runs an existing open model on the CPU and on the GPU
    (through Vulkan), and records how long recognition takes on each.
@@ -55,5 +58,8 @@ platform's normal input method machinery.
    extension pad for GNOME, and the commit-on-refocus fallback.
 5. **InkTeX's own model:** a small recognition model trained for CPU use and
    shaped so that it can also run on an NPU.
-6. **Evaluation set:** formulas drawn with pen, touch, mouse and touchpad,
+6. **Structured input:** layout analysis, assembly and pad structure
+   hints, built on the extension points from milestone 1.
+7. **Evaluation set:** formulas, matrices and multi-line derivations drawn
+   with pen, touch, mouse and touchpad,
    used to measure accuracy across all of these.

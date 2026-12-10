@@ -69,8 +69,9 @@
 1. The user opens the pad from the frontend (hotkey or menu property). The
    frontend records which input context is the target.
 2. The pad streams finished strokes to the active frontend over D-Bus.
-3. On pen-up after a pause, or on an explicit "recognize" action, the
-   frontend asks the recognizer for candidates.
+3. On pen-up after a pause, or on an explicit "recognize" action, the core
+   runs layout analysis (see [structured-input.md](structured-input.md)),
+   and the frontend asks the recognizer for candidates for each dirty region.
 4. The candidates appear in the pad, and optionally in the framework's
    candidate list. Each candidate can be committed as LaTeX source or as
    Unicode (converted through TeX mode).
@@ -85,19 +86,23 @@ These names and signatures are provisional.
 ```
 org.inktex.Recognizer1          (bus name org.inktex.Recognizer)
   Recognize(a(a(dddd)) strokes, a{sv} options) -> (a(sd) candidates)
-      stroke  = array of points (x, y, t_ms, pressure)
-      options = backend, model, max_candidates, …
+      recognizes one region (layout analysis happens in the core)
+      stroke  = array of points (x, y, t_ms, pressure); format version in options
+      options = backend, model, max_candidates, block_kind, …
       returns (latex, score) pairs, best first
   ListBackends() -> (a(ssb))   id, description, available
-  ListModels()   -> (a(ss))    id, description
+  ListModels()   -> (a(ssas))  id, description, supported block kinds
 
 org.inktex.Frontend1            (owned by whichever frontend is active)
   OpenPad(), ClosePad()
-  AddStroke(a(dddd) points)
-  Clear(), Undo()
-  Recognize()
-  Commit(s latex, s form)       form = "latex" | "unicode"
-  signal Candidates(a(sd))
+  AddStroke(a(dddd) points, a{sv} extras) -> (u stroke_id)
+  EraseStrokes(au ids), Clear(), Undo(), Redo()
+  SetStructure(a{sv} hint)      matrix template, line guides, alignment marker, split/merge
+  Recognize()                   re-recognizes dirty regions only
+  Commit(u block_id, u candidate, s form)
+                                form = "latex" | "unicode"
+  signal Layout(v document)     blocks, regions and their bounding boxes
+  signal Candidates(u block_id, a(sd))
   signal TargetChanged(b has_target)
 ```
 

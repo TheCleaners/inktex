@@ -5,7 +5,7 @@ experiment yet. Each one is listed with how it will be settled.
 
 | Question | Why it matters | How to settle |
 |---|---|---|
-| How long does TexTeller take per formula on a CPU, and on a GPU through Vulkan or WebGPU? | Decides whether it can ever be a CPU option, or is GPU-only | Milestone 2 benchmark |
+| How fast is TexTeller once re-exported with a KV cache and quantized (int8 on CPU, fp16 on GPU through Vulkan or WebGPU)? fp32 on CPU takes about a second per formula. | Whether TexTeller is interactive enough to be a CPU default until the own model exists | Milestone 2 benchmark |
 | Can an own 20–40M model come close to TexTeller's accuracy on mouse-drawn input? | The CPU default depends on it | Train, then evaluate on the InkTeX evaluation set |
 | What does ibus-daemon do with a commit when no input context is focused? | Correctness of the commit-on-refocus fallback | Test against IBus directly |
 | Does the GNOME Shell extension pad keep application focus across apps (GTK, Qt, Electron, XWayland)? | GNOME pad viability | Milestone 4 prototype |
@@ -16,3 +16,5 @@ experiment yet. Each one is listed with how it will be settled.
 | Which NPU runtimes support a split encoder (NPU) / decoder (CPU) setup on Linux? | NPU tier feasibility | Test on Intel and AMD NPU hardware |
 | Can the default model be trained without non-commercial data and still be good enough? | Licensing of the default install | Ablation without MathWriting |
 | What is the iOS keyboard extension memory ceiling on current devices? | iOS ink mode | Device test, when iOS work starts |
+| How reliable is geometric layout analysis (line splits, alignment columns, matrix cells) on crude mouse input and dense e-ink writing? | Whether structured blocks need explicit user structure most of the time | Evaluation set with matrices, `aligned` and `cases` blocks |
+| Do open models (TexTeller and others) recognize whole matrices and multi-line blocks well enough to offer as a whole-block candidate? | Value of the whole-block fallback | Evaluate on structured samples |

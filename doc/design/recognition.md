@@ -28,7 +28,7 @@ what is captured.
 
 | Model | Input | License | Weights | Size | Notes |
 |---|---|---|---|---|---|
-| TexTeller | image | Apache-2.0 | published, including ONNX encoder and decoder | ~300M | Strong on handwriting benchmarks (CROHME, HME100K, MathWriting). Too large for comfortable CPU use; good on GPU. |
+| TexTeller | image | Apache-2.0 | published, including ONNX encoder and decoder | ~300M | Strong on handwriting benchmarks (CROHME, HME100K, MathWriting). ViT encoder + TrOCR decoder. Runs on CPU in fp32 at roughly a second per formula on an 8-core laptop; faster quantized or on GPU. |
 | pix2tex / LaTeX-OCR | image | MIT | published | small | Trained mainly on printed formulas. Weak on handwriting. |
 | CoMER, BTTR, ICAL, TAMER, PosFormer | image | varies, check each | CROHME checkpoints | small | Research models. Lower accuracy than TexTeller. Beam search needs reimplementing outside the ONNX graph. |
 | Small VLMs fine-tuned for math (Qwen-VL-based) | image | base-model license | some | billions of params | Accurate but too heavy for interactive use. |
@@ -36,15 +36,41 @@ what is captured.
 | Detexify | strokes | MIT | — | tiny | Single symbols only. Useful for a symbol-lookup feature, not for formulas. |
 
 **Plan:**
-- Use **TexTeller** to bring up the pipeline and as the large GPU model.
+- Use **TexTeller** to bring up the pipeline, as a usable CPU model, and
+  as the large GPU model.
 - Use **InkTeX's own small model** as the CPU default.
+
+## TexTeller pipeline
+
+- **ONNX files:**
+  - The upstream export provides an encoder and a merged decoder with a KV
+    cache, in fp32.
+  - Community exports add fp16, int8 and 4-bit variants, but without a KV
+    cache. Those decoders rerun the whole prefix each step.
+  - InkTeX re-exports with a KV cache, then quantizes.
+- **Preprocessing:**
+  1. Trim borders.
+  2. Convert to grayscale.
+  3. Bicubic resize so the longest side is 448.
+  4. Normalize with the model's mean and standard deviation.
+  5. Zero-pad right and bottom to 448×448.
+
+  These parameters live in the model manifest, not in code.
+- **Decoding:**
+  - Greedy with a KV cache, starting from token 0 (`<s>`), not the
+    `decoder_start_token_id` in the model config.
+  - Cross-attention cache entries from step 0 are reused for every later
+    step.
+- **Detokenizing:** the tokenizer is RoBERTa byte-level BPE. Decoding ids to
+  text only needs the vocabulary, the added-token list, and the inverse
+  GPT-2 byte map, so no tokenizer library is required.
 
 ## Own model
 
 Goals:
 - 20–40M parameters, int8-quantized.
 - Interactive latency on a typical laptop CPU (target under 200 ms per
-  formula).
+  formula, against roughly a second for TexTeller in fp32).
 - Accuracy close to TexTeller on handwriting test sets.
 - Static input shapes, so the encoder can run on NPUs (see
   [inference-backends.md](inference-backends.md)).

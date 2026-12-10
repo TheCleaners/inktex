@@ -36,8 +36,22 @@ trait Backend {
 | Pure Rust | tract or candle | own small model | Bundled. No native runtime needed. |
 
 ### CPU (default)
-- Uses ONNX Runtime through the `ort` crate, dynamically linked against
-  the distribution's `libonnxruntime`.
+- **Linking:** uses ONNX Runtime through the `ort` crate with
+  `default-features = false`. It links the distribution's `libonnxruntime`
+  through pkg-config, and the `api-N` feature matches the oldest ONNX
+  Runtime version supported. Newer runtime versions remain
+  ABI-compatible.
+- **Optional linking modes:** downloaded runtime binaries and runtime
+  `dlopen` (`load-dynamic`) are off-by-default features. They are used
+  for add-on runtimes that carry GPU execution providers.
+- **Isolation from ort:** `ort` is still a release candidate, so it is
+  pinned exactly. The backend wraps it behind a thin internal adapter, so
+  dropping down to `ort-sys` (pre-generated C API bindings) stays
+  possible.
+- **Decoder interface:** the decoder runs through an internal seq2seq
+  interface, `encode(image)` then `step(cache, token) -> logits`. Greedy
+  and small-beam decoding are written once on top of it. IO binding is used
+  to hand the KV cache back without copies.
 - **Distribution builds of ONNX Runtime are typically CPU-only.** Debian's
   build, for example, includes the oneDNN CPU provider and no GPU
   providers. So the default must perform well on the CPU, which is why the

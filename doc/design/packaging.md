@@ -2,8 +2,17 @@
 
 ## Principles
 
-- **The base install depends only on libraries that distributions already
-  ship.** It must be acceptable to Debian, Fedora and Arch packaging as is.
+- **InkTeX publishes its own packages first.** It builds `.deb` and `.rpm`
+  packages with CPack, plus recipes for COPR, AUR, Alpine and pkgsrc.
+  Signed apt and dnf repositories are served from GitHub Pages. Inclusion
+  in distribution archives is a later goal, and the build must not get in
+  its way.
+- **The base install links only system libraries that distributions
+  already ship,** such as ONNX Runtime, GTK4, gtk4-layer-shell, IBus and
+  fcitx5. Rust crates are vendored for the project's own packages. For
+  Debian's archive, every crate must also be packaged. The base dependency
+  set is chosen so that `ort` and `ort-sys` are the only crates missing
+  there.
 - **Anything heavy, vendor-specific or restrictively licensed is an
   optional, separate package.** This covers GPU and NPU runtimes, large
   models, and models trained on non-commercial data.
@@ -48,8 +57,15 @@ A meta-package or desktop-specific task pulls in the right frontend and pad:
 
 ## Build
 
-- **Workspace:** a single Cargo workspace for the core, IBus frontend,
-  recognizer and pad, plus a CMake project for the fcitx5 addon that links
-  the core's C ABI.
+- **Top-level build:** a CMake project builds everything. It builds the
+  Cargo workspace (core, IBus frontend, recognizer, pad) through corrosion,
+  and builds the fcitx5 C++ addon against the core's C ABI. CPack
+  components map onto the package split above.
+- **Source layout:**
+  - Distribution files live under `dist/`: D-Bus service files, IBus
+    component XML, desktop and metainfo files, icons, man pages, distro
+    recipes, and the repository scripts.
+  - Desktop and app IDs use the `io.github.thecleaners.inktex` prefix.
+  - D-Bus interfaces use `org.inktex.*`.
 - **Offline builds:** the build must work offline from vendored crates, as
   distribution builds require.
