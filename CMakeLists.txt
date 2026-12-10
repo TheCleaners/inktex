@@ -193,7 +193,8 @@ if(BUILD_TESTING)
       target_compile_definitions(fcitx5_addon_test PRIVATE
         INKTEX_TEST_BINARY_DIR="${CMAKE_BINARY_DIR}"
         INKTEX_ADDON_DIR="${CMAKE_BINARY_DIR}/fcitx5"
-        FCITX5_ADDON_DIR="${FCITX_INSTALL_LIBDIR}/fcitx5"
+        # fcitx5's own addons sit next to its core library.
+        FCITX5_ADDON_DIR="$<TARGET_FILE_DIR:Fcitx5::Core>/fcitx5"
         INKTEX_TEST_DATA_DIR="${_data}")
       add_dependencies(fcitx5_addon_test inktex-fcitx5)
       add_test(NAME fcitx5_addon COMMAND fcitx5_addon_test)
@@ -243,6 +244,13 @@ if(BUILD_TESTING)
                      $<TARGET_FILE:inktex-recognizer>)
     set_tests_properties(recognizer_dbus PROPERTIES
                          LABELS integration TIMEOUT 120 SKIP_RETURN_CODE 77)
+    if(_fcitx5)
+      add_test(NAME fcitx5_wayland
+               COMMAND "${Python3_EXECUTABLE}" "${_it}/fcitx5_wayland_test.py"
+                       "${CMAKE_BINARY_DIR}" "$<TARGET_FILE_DIR:Fcitx5::Core>/fcitx5")
+      set_tests_properties(fcitx5_wayland PROPERTIES
+                           LABELS integration TIMEOUT 120 SKIP_RETURN_CODE 77)
+    endif()
     if(INKTEX_ONNXRUNTIME)
       # Needs an installed model (tools/fetch-texteller.sh) or
       # INKTEX_TEST_MODEL; skipped otherwise.
