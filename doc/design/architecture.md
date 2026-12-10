@@ -1,0 +1,110 @@
+# Architecture
+
+## Components
+
+```
+                ┌───────────────────────────────┐
+                │          inktex-core           │   Rust library, C ABI
+                │  TeX→Unicode table & matcher   │
+                │  preedit / candidate state     │
+                │  ink model (strokes, render)   │
+                └──────────────┬────────────────┘
+                               │ linked into
+          ┌────────────────────┼─────────────────────┐
+          ▼                    ▼                     ▼
+   inktex-ibus           inktex-fcitx5         (future frontends:
+   IBus engine           fcitx5 addon           TSF, IMK, Android,
+   (Rust, zbus)          (thin C++ over C ABI)  iOS)
+          │                    │
+          └─────────┬──────────┘
+                    │ D-Bus (session bus)
+        ┌───────────┴──────────────┐
+        ▼                          ▼
+  inktex-recognizer           drawing pad
+  (separate service;          (layer-shell GTK4 app, or
+   pluggable backends)         GNOME Shell extension)
+```
+
+### inktex-core
+- A Rust library with no dependency on any platform or framework.
+- It contains:
+  - the TeX→Unicode symbol table and the matcher that drives it (prefix
+    search, superscripts and subscripts, combining accents)
+  - the preedit and candidate state machine shared by all frontends
+  - stroke data types and normalization, and rendering strokes to an image
+    for recognition
+  - the client side of the recognizer protocol
+- It exposes a C ABI generated with cbindgen. This ABI is what the C++, Swift
+  and Kotlin frontends link against. uniffi bindings can be added later for
+  Kotlin and Swift.
+
+### Frontends
+- Each frontend is a thin adapter. It turns framework events (key press, focus
+  in/out, candidate selection) into core calls, and turns core output into
+  framework calls (update preedit, show candidates, commit text).
+- **inktex-ibus** is written in Rust. It speaks the IBus engine D-Bus protocol
+  directly using zbus, with no GObject or libibus dependency. librush, an
+  existing Rust IBus engine, is the reference for the protocol details.
+- **inktex-fcitx5** is a C++ `InputMethodEngineV2` addon, built as a shared
+  object that fcitx5 loads into its own process. It calls the core through
+  the C ABI.
+
+### inktex-recognizer
+- A separate process, started on demand through D-Bus activation.
+- Recognition does not run inside the frontend process because:
+  - ML runtimes, GPU drivers and model weights are large. Some backends are
+    unstable, and a crash there must not take down the input method.
+  - Backends can be packaged and installed independently (see
+    [inference-backends.md](inference-backends.md)).
+  - The same service can serve any frontend on the desktop.
+
+### Drawing pad
+- The surface the user draws on. Its implementation depends on the desktop,
+  because the pad must not take keyboard focus away from the target
+  application (see [desktop-integration.md](desktop-integration.md)).
+- The pad only collects and displays ink. It never commits text itself.
+
+## Ink-mode data flow
+
+1. The user opens the pad from the frontend (hotkey or menu property). The
+   frontend records which input context is the target.
+2. The pad streams finished strokes to the active frontend over D-Bus.
+3. On pen-up after a pause, or on an explicit "recognize" action, the
+   frontend asks the recognizer for candidates.
+4. The candidates appear in the pad, and optionally in the framework's
+   candidate list. Each candidate can be committed as LaTeX source or as
+   Unicode (converted through TeX mode).
+5. The frontend commits the chosen text to the target input context. If that
+   context has lost focus, the frontend holds the text and commits it on the
+   next focus-in (see the fallback in desktop-integration.md).
+
+## D-Bus interfaces (sketch)
+
+These names and signatures are provisional.
+
+```
+org.inktex.Recognizer1          (bus name org.inktex.Recognizer)
+  Recognize(a(a(dddd)) strokes, a{sv} options) -> (a(sd) candidates)
+      stroke  = array of points (x, y, t_ms, pressure)
+      options = backend, model, max_candidates, …
+      returns (latex, score) pairs, best first
+  ListBackends() -> (a(ssb))   id, description, available
+  ListModels()   -> (a(ss))    id, description
+
+org.inktex.Frontend1            (owned by whichever frontend is active)
+  OpenPad(), ClosePad()
+  AddStroke(a(dddd) points)
+  Clear(), Undo()
+  Recognize()
+  Commit(s latex, s form)       form = "latex" | "unicode"
+  signal Candidates(a(sd))
+  signal TargetChanged(b has_target)
+```
+
+## Shared conventions
+
+- Stroke coordinates are logical pixels with the origin at the pad's top-left
+  corner. Time is milliseconds since the first point of the session. Pressure
+  is in 0..1, or −1 when the device does not report it.
+- Strokes are always kept in full, never just the rendered image. This
+  allows stroke-based models later and lets users contribute evaluation data.
