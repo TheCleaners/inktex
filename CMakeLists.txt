@@ -12,8 +12,15 @@ include(CTest)
 # The Rust workspace, built by cargo through Corrosion. The toolchain comes
 # from rust-toolchain.toml when rustup is in use.
 find_package(Corrosion 0.5 REQUIRED)
+# The recognizer's ONNX Runtime backend links the system libonnxruntime.
+option(INKTEX_ONNXRUNTIME "Build the ONNX Runtime recognition backend" ON)
+if(INKTEX_ONNXRUNTIME)
+  set(_features "")
+else()
+  set(_features NO_DEFAULT_FEATURES)
+endif()
 corrosion_import_crate(MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
-                       CRATES inktex-ibus)
+                       CRATES inktex-ibus inktex-recognizer ${_features})
 
 # --- IBus frontend -------------------------------------------------------
 set(INKTEX_IBUS_EXEC "${CMAKE_INSTALL_FULL_LIBEXECDIR}/inktex-ibus")
@@ -25,12 +32,23 @@ install(PROGRAMS $<TARGET_FILE:inktex-ibus>
 install(FILES "${CMAKE_BINARY_DIR}/inktex.xml"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/ibus/component"
         COMPONENT ibus)
+install(PROGRAMS $<TARGET_FILE:inktex-recognizer>
+        DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        COMPONENT recognizer)
+set(INKTEX_RECOGNIZER_EXEC "${CMAKE_INSTALL_FULL_BINDIR}/inktex-recognizer")
+configure_file(dist/dbus/org.inktex.Recognizer.service.in
+               "${CMAKE_BINARY_DIR}/org.inktex.Recognizer.service" @ONLY)
+install(FILES "${CMAKE_BINARY_DIR}/org.inktex.Recognizer.service"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
+        COMPONENT recognizer)
+
 # --- Manual pages --------------------------------------------------------
 # Sources in doc/man/ leave the .TH date and version empty; the installed
 # pages get the version and a date (SOURCE_DATE_EPOCH when set, for
 # reproducible builds).
 string(TIMESTAMP INKTEX_MAN_DATE "%Y-%m-%d" UTC)
-set(INKTEX_MANPAGES inktex.7 common inktex-ibus.1 ibus)
+set(INKTEX_MANPAGES inktex.7 common inktex-ibus.1 ibus
+                    inktex-recognizer.1 recognizer)
 set(INKTEX_MAN_OUTPUTS "")
 while(INKTEX_MANPAGES)
   list(POP_FRONT INKTEX_MANPAGES _page _component)
@@ -94,5 +112,21 @@ if(BUILD_TESTING)
                      $<TARGET_FILE:inktex-ibus>)
     set_tests_properties(ibus_engine PROPERTIES
                          LABELS integration TIMEOUT 120 SKIP_RETURN_CODE 77)
+    add_test(NAME recognizer_dbus
+             COMMAND "${Python3_EXECUTABLE}" "${_it}/recognizer_dbus_test.py"
+                     $<TARGET_FILE:inktex-recognizer>)
+    set_tests_properties(recognizer_dbus PROPERTIES
+                         LABELS integration TIMEOUT 120 SKIP_RETURN_CODE 77)
+    if(INKTEX_ONNXRUNTIME)
+      # Needs an installed model (tools/fetch-texteller.sh) or
+      # INKTEX_TEST_MODEL; skipped otherwise.
+      add_test(NAME recognizer_model
+               COMMAND "${Python3_EXECUTABLE}" "${_it}/recognizer_model_test.py"
+                       $<TARGET_FILE:inktex-recognizer>
+                       "${CMAKE_SOURCE_DIR}/tests/data/ink")
+      set_tests_properties(recognizer_model PROPERTIES
+                           LABELS "integration;model" TIMEOUT 600
+                           SKIP_RETURN_CODE 77)
+    endif()
   endif()
 endif()

@@ -1,0 +1,336 @@
+//! `inktex-recognizer`: recognize ink from the command line, benchmark
+//! backends, or serve `org.inktex.Recognizer1` on the session bus.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use inktex_core::ink::Stroke;
+use inktex_core::render::{self, GrayImage};
+use inktex_recognizer::manifest::{self, Model};
+use inktex_recognizer::service::{self, Service};
+use inktex_recognizer::strokes::InkFile;
+use inktex_recognizer::{BackendChoice, Error, Recognizer, backend, default_threads};
+
+const USAGE: &str = "usage: inktex-recognizer COMMAND [OPTIONS] [FILE…]
+
+commands:
+  recognize FILE…   recognize ink files (.json) or images (.png)
+  bench FILE…       time recognition of each file
+  render FILE OUT   render an ink file to a PNG, as the model sees it
+  models            list installed models
+  backends          list backends in this build
+  serve             serve org.inktex.Recognizer1 on the session bus
+
+options:
+  --model ID|DIR    model to use (default: the first installed)
+  --backend NAME    auto, onnxruntime or stub (default: auto)
+  --threads N       inference threads (default: cores, at most 8)
+  --max N           candidates per file (default: 5)
+  --repeat N        bench: runs per file after a warm-up (default: 3)
+  --idle-timeout S  serve: exit after S idle seconds, 0 = never (default: 300)
+";
+
+struct Options {
+    command: String,
+    files: Vec<PathBuf>,
+    model: Option<String>,
+    backend: BackendChoice,
+    threads: usize,
+    max: usize,
+    repeat: usize,
+    idle_timeout: u64,
+}
+
+fn parse_args() -> Result<Option<Options>, Error> {
+    let mut args = std::env::args().skip(1);
+    let mut o = Options {
+        command: String::new(),
+        files: Vec::new(),
+        model: None,
+        backend: BackendChoice::Auto,
+        threads: default_threads(),
+        max: 5,
+        repeat: 3,
+        idle_timeout: 300,
+    };
+    let number = |flag: &str, v: Option<String>| -> Result<u64, Error> {
+        v.as_deref()
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| Error::new(format!("{flag} needs a number")))
+    };
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                print!("{USAGE}");
+                return Ok(None);
+            }
+            "--version" => {
+                println!("inktex-recognizer {}", env!("CARGO_PKG_VERSION"));
+                return Ok(None);
+            }
+            "--model" => {
+                o.model = Some(
+                    args.next()
+                        .ok_or_else(|| Error::new("--model needs a value"))?,
+                )
+            }
+            "--backend" => {
+                o.backend = BackendChoice::parse(
+                    &args
+                        .next()
+                        .ok_or_else(|| Error::new("--backend needs a value"))?,
+                )?
+            }
+            "--threads" => o.threads = number("--threads", args.next())?.max(1) as usize,
+            "--max" => o.max = number("--max", args.next())?.max(1) as usize,
+            "--repeat" => o.repeat = number("--repeat", args.next())?.max(1) as usize,
+            "--idle-timeout" => o.idle_timeout = number("--idle-timeout", args.next())?,
+            s if s.starts_with('-') => return Err(Error::new(format!("unknown option {s}"))),
+            s if o.command.is_empty() => o.command = s.to_owned(),
+            s => o.files.push(PathBuf::from(s)),
+        }
+    }
+    if o.command.is_empty() {
+        return Err(Error::new("no command"));
+    }
+    Ok(Some(o))
+}
+
+fn main() -> ExitCode {
+    let options = match parse_args() {
+        Ok(Some(o)) => o,
+        Ok(None) => return ExitCode::SUCCESS,
+        Err(e) => {
+            eprint!("inktex-recognizer: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(&options) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("inktex-recognizer: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(o: &Options) -> Result<(), Error> {
+    match o.command.as_str() {
+        "recognize" => recognize(o),
+        "bench" => bench(o),
+        "render" => render_file(o),
+        "models" => {
+            for m in manifest::discover() {
+                let m2 = &m.manifest;
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    m2.id,
+                    m2.name,
+                    m2.license,
+                    m.dir.display()
+                );
+            }
+            Ok(())
+        }
+        "backends" => {
+            for b in backend::backends() {
+                let state = if b.available {
+                    "available"
+                } else {
+                    "not built"
+                };
+                println!("{}\t{state}\t{}", b.id, b.description);
+            }
+            Ok(())
+        }
+        "serve" => serve(o),
+        other => Err(Error::new(format!("unknown command {other:?}"))),
+    }
+}
+
+fn model(o: &Options) -> Result<Option<Model>, Error> {
+    match (&o.model, o.backend) {
+        (Some(spec), _) => manifest::find(spec).map(Some),
+        (None, BackendChoice::Stub) => Ok(None),
+        (None, _) => manifest::discover()
+            .into_iter()
+            .next()
+            .map(Some)
+            .ok_or_else(|| Error::new("no recognition model installed (see --model)")),
+    }
+}
+
+/// An input file: ink (rendered as the model expects) or an image.
+enum Input {
+    Ink(Vec<Stroke>, Option<String>),
+    Image(GrayImage),
+}
+
+fn read_input(path: &Path) -> Result<Input, Error> {
+    let err = |e: &dyn std::fmt::Display| Error::new(format!("{}: {e}", path.display()));
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+    {
+        let img = image::open(path).map_err(|e| err(&e))?.to_luma8();
+        let (width, height) = img.dimensions();
+        return Ok(Input::Image(GrayImage {
+            width,
+            height,
+            pixels: img.into_raw(),
+        }));
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| err(&e))?;
+    let f = InkFile::parse(&text).map_err(|e| err(&e))?;
+    Ok(Input::Ink(f.to_strokes().map_err(|e| err(&e))?, f.label))
+}
+
+fn run_input(
+    r: &mut Recognizer,
+    input: &Input,
+    max: usize,
+) -> Result<Vec<backend::Candidate>, Error> {
+    match input {
+        Input::Ink(strokes, _) => {
+            let refs: Vec<&Stroke> = strokes.iter().collect();
+            r.recognize_strokes(&refs, max)
+        }
+        Input::Image(img) => r.recognize_image(img, max),
+    }
+}
+
+fn recognize(o: &Options) -> Result<(), Error> {
+    let model = model(o)?;
+    let mut r = Recognizer::load(o.backend, model.as_ref(), o.threads)?;
+    let mut failed = false;
+    for path in &o.files {
+        let input = read_input(path)?;
+        let candidates = run_input(&mut r, &input, o.max)?;
+        let label = match &input {
+            Input::Ink(_, label) => label.as_deref(),
+            Input::Image(_) => None,
+        };
+        let best = candidates.first().map(|c| c.latex.as_str()).unwrap_or("");
+        let mark = match label {
+            Some(l) if l == best => "\tok",
+            Some(_) => {
+                failed = true;
+                "\tMISMATCH"
+            }
+            None => "",
+        };
+        println!("{}\t{best}{mark}", path.display());
+        for c in candidates.iter().skip(1) {
+            println!("\t{}\t{:.3}", c.latex, c.score);
+        }
+        if let Some(l) = label.filter(|l| *l != best) {
+            println!("\texpected: {l}");
+        }
+    }
+    if failed {
+        Err(Error::new("some results differ from their labels"))
+    } else {
+        Ok(())
+    }
+}
+
+fn bench(o: &Options) -> Result<(), Error> {
+    let model = model(o)?;
+    let t = Instant::now();
+    let mut r = Recognizer::load(o.backend, model.as_ref(), o.threads)?;
+    println!(
+        "backend {} model {} threads {}: loaded in {} ms",
+        r.backend_id(),
+        if r.model_id().is_empty() {
+            "-"
+        } else {
+            r.model_id()
+        },
+        o.threads,
+        t.elapsed().as_millis()
+    );
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    for path in &o.files {
+        let input = read_input(path)?;
+        run_input(&mut r, &input, 1)?; // warm-up
+        let mut total = Duration::ZERO;
+        let mut sums = [0.0f64; 3];
+        let mut tokens = 0;
+        for _ in 0..o.repeat {
+            let t = Instant::now();
+            run_input(&mut r, &input, 1)?;
+            total += t.elapsed();
+            if let Some(tm) = r.last_timings() {
+                sums[0] += ms(tm.preprocess);
+                sums[1] += ms(tm.encode);
+                sums[2] += ms(tm.decode);
+                tokens = tm.tokens;
+            }
+        }
+        let n = o.repeat as f64;
+        println!(
+            "{}\t{:.0} ms total\t(preprocess {:.0}, encode {:.0}, decode {:.0} for {tokens} tokens = {:.1} ms/token)",
+            path.display(),
+            ms(total) / n,
+            sums[0] / n,
+            sums[1] / n,
+            sums[2] / n,
+            if tokens > 0 {
+                sums[2] / n / tokens as f64
+            } else {
+                0.0
+            },
+        );
+    }
+    Ok(())
+}
+
+fn render_file(o: &Options) -> Result<(), Error> {
+    let [input, output] = &o.files[..] else {
+        return Err(Error::new("render needs an ink file and an output PNG"));
+    };
+    let opts = match &o.model {
+        Some(spec) => manifest::find(spec)?.manifest.render_options(),
+        None => render::RenderOptions::default(),
+    };
+    let Input::Ink(strokes, _) = read_input(input)? else {
+        return Err(Error::new("render needs an ink (.json) file"));
+    };
+    let refs: Vec<&Stroke> = strokes.iter().collect();
+    let img = render::render(&refs, &opts).ok_or_else(|| Error::new("no ink"))?;
+    image::GrayImage::from_raw(img.width, img.height, img.pixels)
+        .expect("buffer matches dimensions")
+        .save(output)
+        .map_err(|e| Error::new(format!("{}: {e}", output.display())))
+}
+
+fn serve(o: &Options) -> Result<(), Error> {
+    let service = Service::new(service::Config {
+        backend: o.backend,
+        model: o.model.clone(),
+        threads: o.threads,
+    });
+    let activity = service.activity();
+    let _conn = zbus::block_on(async {
+        zbus::connection::Builder::session()
+            .name(service::BUS_NAME)
+            .serve_at(service::OBJECT_PATH, service)
+            .build()
+            .await
+    })
+    .map_err(|e| {
+        Error::new(format!(
+            "cannot serve {} on the session bus: {e}",
+            service::BUS_NAME
+        ))
+    })?;
+    // Requests are served by zbus's own threads; this one only watches for
+    // idleness, so a large model does not stay in memory forever.
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if o.idle_timeout > 0 && activity.idle_secs(service::now_secs()) >= o.idle_timeout {
+            return Ok(());
+        }
+    }
+}

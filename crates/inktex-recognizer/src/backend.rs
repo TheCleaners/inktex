@@ -1,0 +1,83 @@
+//! Recognition backends.
+
+use std::time::Duration;
+
+use inktex_core::render::GrayImage;
+
+use crate::Error;
+
+/// One recognition result.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    pub latex: String,
+    /// Higher is better; comparable only within one backend and model.
+    pub score: f64,
+}
+
+/// Where the time of a recognition went.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Timings {
+    pub preprocess: Duration,
+    pub encode: Duration,
+    pub decode: Duration,
+    pub tokens: usize,
+}
+
+/// Recognizes one rendered region. Backends own their loaded model and are
+/// used from one thread at a time.
+pub trait Backend: Send {
+    fn id(&self) -> &'static str;
+    fn recognize(
+        &mut self,
+        image: &GrayImage,
+        max_candidates: usize,
+    ) -> Result<Vec<Candidate>, Error>;
+    /// Timings of the last `recognize`, when the backend records them.
+    fn last_timings(&self) -> Option<Timings> {
+        None
+    }
+}
+
+/// Description of a backend for `ListBackends`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackendInfo {
+    pub id: &'static str,
+    pub description: &'static str,
+    pub available: bool,
+}
+
+/// The backends compiled into this build.
+pub fn backends() -> Vec<BackendInfo> {
+    vec![
+        BackendInfo {
+            id: "onnxruntime",
+            description: "ONNX Runtime on the CPU",
+            available: cfg!(feature = "onnxruntime"),
+        },
+        BackendInfo {
+            id: "stub",
+            description: "Deterministic test backend; recognizes nothing",
+            available: true,
+        },
+    ]
+}
+
+/// A deterministic backend for tests: it reports the image's size and how
+/// much of it is ink, as `\stub{W}{H}{INK}`, so tests can check that the
+/// right region arrived.
+#[derive(Debug, Default)]
+pub struct StubBackend;
+
+impl Backend for StubBackend {
+    fn id(&self) -> &'static str {
+        "stub"
+    }
+
+    fn recognize(&mut self, image: &GrayImage, _max: usize) -> Result<Vec<Candidate>, Error> {
+        let ink = image.pixels.iter().filter(|&&p| p < 128).count();
+        Ok(vec![Candidate {
+            latex: format!("\\stub{{{}}}{{{}}}{{{ink}}}", image.width, image.height),
+            score: 1.0,
+        }])
+    }
+}

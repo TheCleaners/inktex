@@ -89,7 +89,7 @@ _BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Confi
 <busconfig>
   <type>session</type>
   <listen>unix:dir={dir}</listen>
-  <auth>EXTERNAL</auth>
+{servicedirs}  <auth>EXTERNAL</auth>
   <policy context="default">
     <allow send_destination="*" eavesdrop="true"/>
     <allow eavesdrop="true"/>
@@ -99,12 +99,15 @@ _BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Confi
 """
 
 
-def private_session_bus(work):
-    """Starts a private session bus and makes it this process's session bus."""
+def private_session_bus(work, service_dirs=()):
+    """Starts a private session bus and makes it this process's session bus.
+
+    D-Bus activation finds services only in `service_dirs`."""
     require("dbus-daemon")
     conf = os.path.join(work, "session.conf")
+    dirs = "".join(f"  <servicedir>{d}</servicedir>\n" for d in service_dirs)
     with open(conf, "w") as f:
-        f.write(_BUS_CONFIG.format(dir=os.environ["XDG_RUNTIME_DIR"]))
+        f.write(_BUS_CONFIG.format(dir=os.environ["XDG_RUNTIME_DIR"], servicedirs=dirs))
     bus = start(["dbus-daemon", f"--config-file={conf}", "--nofork", "--print-address=1"],
                 stdout=subprocess.PIPE, text=True)
     address = bus.stdout.readline().strip()

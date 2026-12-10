@@ -14,16 +14,26 @@ crates/inktex-core/     platform-independent core (Rust; sync, no I/O)
   src/symbols.rs        TeX command → Unicode table (data/symbols.tsv)
   src/tex.rs            TeX mode state machine
   src/ink.rs            ink document model, layout and assembly stages
+  src/render.rs         ink → grayscale image (what every backend sees)
 crates/inktex-ibus/     IBus frontend (Rust, zbus; no libibus)
   src/address.rs        finding ibus-daemon's bus
   src/wire.rs           IBus serialized objects
   src/keys.rs           keysyms → core keys
   src/engine.rs         Factory / Engine / Service objects
+crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)
+  src/manifest.rs       model directories and model.toml
+  src/preprocess.rs     rendered region → model input tensor
+  src/detok.rs          byte-level BPE token ids → text
+  src/backend.rs        Backend trait, stub backend
+  src/onnx.rs           ONNX Runtime backend (only module that uses ort)
+  src/service.rs        org.inktex.Recognizer1
 dist/                   files installed as-is or after configure_file
+  models/               model manifests (weights are downloaded, not committed)
 doc/design/             design documents
 doc/man/                manual pages (roff), installed by CMake
 tests/integration/      integration tests (Python + gi) and their helpers
-tools/                  generators (symbol table)
+tests/data/ink/         labelled ink fixtures (ink file format)
+tools/                  generators (symbol table), model fetch script
 CMakeLists.txt          top-level build: Corrosion for Rust, CPack, CTest
 ```
 
@@ -37,6 +47,9 @@ ctest --test-dir build -L integration   # real daemons; exit 77 = skipped
 cargo test --workspace                  # unit tests without CMake
 cargo clippy --workspace --all-targets  # must be clean
 ```
+
+The `recognizer_model` test needs a model: run `tools/fetch-texteller.sh`
+or set `INKTEX_TEST_MODEL` to a model directory; otherwise it is skipped.
 
 To try the IBus engine by hand inside a running IBus session:
 
@@ -58,6 +71,9 @@ ibus engine inktex            # select it; switch back with your usual engine
 - **Layout and assembly are core stages.** The recognizer always sees one
   region at a time (see `doc/design/structured-input.md`).
 - **The ink document is the only copy of the strokes.**
+- **ML stays in inktex-recognizer.** Rendering is in the core (every
+  backend sees the same image); everything model-specific comes from the
+  model's `model.toml`, not code. `ort` is used only in `onnx.rs`.
 
 ### Wire formats
 - D-Bus interfaces are versioned (`org.inktex.Recognizer1`). Add optional

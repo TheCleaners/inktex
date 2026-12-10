@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.inktex.Recognizer
+Exec=@INKTEX_RECOGNIZER_EXEC@ serve

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/inktex-core", "crates/inktex-ibus"]
+members = ["crates/inktex-core", "crates/inktex-ibus", "crates/inktex-recognizer"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +15,15 @@ inktex-core = { path = "crates/inktex-core", version = "0.1.0" }
 # Version floors match what Debian packages, so distribution builds can use them.
 zbus = { version = "6.3", default-features = false, features = ["default-rt", "proxy", "service"] }
 serde = { version = "1.0", features = ["derive"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std"] }
+serde_json = "1.0"
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+ndarray = "0.17"
+async-channel = "2.5"
+# ONNX Runtime bindings: still a release candidate, so pinned exactly. Not
+# in Debian; linked against the system libonnxruntime through pkg-config.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "pkg-config", "api-23"] }
 insta = "1.40"
 proptest = "1.6"
 

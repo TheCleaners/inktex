@@ -50,7 +50,14 @@
   the C ABI.
 
 ### inktex-recognizer
-- A separate process, started on demand through D-Bus activation.
+- A separate process, started on demand through D-Bus activation. It loads
+  its model on the first request and exits after a stretch of idleness
+  (5 minutes by default), so the model's memory is not held all session.
+  It never exits while a request is running.
+- Recognition runs on one worker thread that owns the loaded model; D-Bus
+  requests queue for it, so the bus side never blocks.
+- The same program is the command-line tool for trying models and backends
+  (`recognize`, `bench`, `render`; see `inktex-recognizer(1)`).
 - Recognition does not run inside the frontend process because:
   - ML runtimes, GPU drivers and model weights are large. Some backends are
     unstable, and a crash there must not take down the input method.
@@ -79,19 +86,26 @@
    context has lost focus, the frontend holds the text and commits it on the
    next focus-in (see the fallback in desktop-integration.md).
 
-## D-Bus interfaces (sketch)
+## D-Bus interfaces
 
-These names and signatures are provisional.
+`org.inktex.Recognizer1` is implemented; `org.inktex.Frontend1` is a sketch
+and its names and signatures are provisional.
 
 ```
-org.inktex.Recognizer1          (bus name org.inktex.Recognizer)
-  Recognize(a(a(dddd)) strokes, a{sv} options) -> (a(sd) candidates)
+org.inktex.Recognizer1          (bus name org.inktex.Recognizer,
+                                 object /org/inktex/Recognizer1)
+  Recognize(aa(dddd) strokes, a{sv} options) -> (a(sd) candidates)
       recognizes one region (layout analysis happens in the core)
-      stroke  = array of points (x, y, t_ms, pressure); format version in options
-      options = backend, model, max_candidates, block_kind, …
-      returns (latex, score) pairs, best first
-  ListBackends() -> (a(ssb))   id, description, available
-  ListModels()   -> (a(ssas))  id, description, supported block kinds
+      stroke  = array of points (x, y, t_ms, pressure); y grows downwards,
+                any unit; pressure -1 when unknown
+      options = format (u, STROKE_FORMAT_VERSION), max_candidates (u);
+                later: block_kind, …; unknown keys are ignored
+      returns (latex, score) pairs, best first; no ink gives no candidates
+      errors: InvalidArgs for a newer stroke format, a mistyped option, a
+              non-finite coordinate or too much ink; Failed when no model
+              can be loaded
+  ListBackends() -> (a(ssb))    id, description, available
+  ListModels()   -> (a(sssas))  id, name, license, supported block kinds
 
 org.inktex.Frontend1            (owned by whichever frontend is active)
   OpenPad(), ClosePad()

@@ -53,6 +53,8 @@ platform's normal input method machinery.
 2. **Recognizer service:** a command-line tool and D-Bus service that turns
    strokes into LaTeX. It runs an existing open model on the CPU and on the GPU
    (through Vulkan), and records how long recognition takes on each.
+   The CPU part is in place: `inktex-recognizer` with TexTeller through ONNX
+   Runtime, D-Bus activation, and `bench`.
 3. **fcitx5 addon:** the same core behind fcitx5, tested on KDE Plasma and
    sway.
 4. **Drawing pads:** a layer-shell pad for KDE and wlroots, a GNOME Shell

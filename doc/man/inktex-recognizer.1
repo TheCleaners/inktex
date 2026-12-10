@@ -1,0 +1,206 @@
+.TH INKTEX\-RECOGNIZER 1 "" "InkTeX" "User Commands"
+.SH NAME
+inktex\-recognizer \- recognize handwritten math as LaTeX
+.SH SYNOPSIS
+.B inktex\-recognizer recognize
+.RI [ options ]
+.IR file " .\|.\|."
+.br
+.B inktex\-recognizer bench
+.RI [ options ]
+.IR file " .\|.\|."
+.br
+.B inktex\-recognizer render
+.RB [ \-\-model
+.IR model ]
+.I ink output
+.br
+.B inktex\-recognizer models
+.br
+.B inktex\-recognizer backends
+.br
+.B inktex\-recognizer serve
+.RI [ options ]
+.br
+.B inktex\-recognizer
+.BR \-\-version " | " \-\-help
+.SH DESCRIPTION
+.B inktex\-recognizer
+turns handwritten mathematics into LaTeX for the InkTeX input method (see
+.BR inktex (7)).
+It recognizes one formula at a time; arranging several formulas, matrices
+and aligned lines is up to the input method.
+Recognition runs locally; ink never leaves the machine.
+.PP
+The input method reaches it over D\-Bus: the session bus starts
+.B inktex\-recognizer serve
+on the first request, and it exits again once idle, freeing the model's
+memory.
+The other commands are for trying models and backends from the command
+line.
+.SH COMMANDS
+.TP
+.BI recognize " file .\|.\|."
+Recognize each file and print its name and the best LaTeX, followed by any
+further candidates with their scores.
+A file is an ink file (see
+.BR "INK FILES" )
+or a PNG image of a formula.
+When an ink file has a label, the result is compared with it, and the exit
+status is 1 if any differ.
+.TP
+.BI bench " file .\|.\|."
+Recognize each file once to warm up, then
+.B \-\-repeat
+times, and print the mean time per recognition and where it went:
+preprocessing, encoding, and decoding per output token.
+.TP
+.BI render " ink output"
+Render an ink file to a PNG the way the recognizer sees it, using the
+model's rendering settings when
+.B \-\-model
+is given.
+.TP
+.B models
+List installed models: id, name, license, and directory.
+.TP
+.B backends
+List the backends in this build and whether each is available.
+.TP
+.B serve
+Serve the
+.B org.inktex.Recognizer1
+interface as
+.B org.inktex.Recognizer
+on the session bus.
+The model loads on the first request.
+.SH OPTIONS
+.TP
+.BI \-\-model " id\fR|\fPdir"
+The model to use: an installed model's id, or a model directory.
+The default is the first model found (see
+.BR FILES ).
+.TP
+.BI \-\-backend " name"
+.B onnxruntime
+(ONNX Runtime on the CPU),
+.B stub
+(a test backend that recognizes nothing and needs no model), or
+.BR auto ,
+the default, for the best backend available for the model.
+.TP
+.BI \-\-threads " n"
+Inference threads.
+The default is the number of cores, at most 8.
+.TP
+.BI \-\-max " n"
+Candidates to return per formula (default 5).
+.TP
+.BI \-\-repeat " n"
+Timed runs per file for
+.B bench
+(default 3).
+.TP
+.BI \-\-idle\-timeout " seconds"
+For
+.BR serve :
+exit after this many seconds without requests; 0 means never.
+The default is 300.
+.TP
+.B \-\-version
+Print the version and exit.
+.TP
+.BR \-h ", " \-\-help
+Print a usage summary and exit.
+.SH INK FILES
+An ink file is JSON:
+.PP
+.RS
+.EX
+{ "format": 1, "label": "x^{2}",
+  "strokes": [ [ [x, y, t, pressure], .\|.\|. ], .\|.\|. ] }
+.EE
+.RE
+.PP
+Each stroke is a list of points: coordinates with
+.I y
+growing downwards, in any unit, a time in milliseconds, and the pen
+pressure from 0 to 1, or \-1 when unknown.
+.I label
+is optional: the expected LaTeX, used by
+.BR recognize .
+.SH MODELS
+A model is a directory holding a
+.I model.toml
+manifest, the model's files, and its license.
+The manifest names the architecture, the files, and the input size and
+normalization the model expects.
+.PP
+The TexTeller model (about 1.3\~GB, Apache\-2.0) is installed with
+.B tools/fetch\-texteller.sh
+from the InkTeX source tree, which downloads it to
+.IR ~/.local/share/inktex/models/texteller .
+.SH ENVIRONMENT
+.TP
+.B INKTEX_MODEL_PATH
+A colon\-separated list of directories searched for models before the
+standard ones.
+.TP
+.BR XDG_DATA_HOME ", " XDG_DATA_DIRS
+Where the standard model directories are (see
+.BR FILES ).
+.SH FILES
+.TP
+.I $XDG_DATA_HOME/inktex/models/
+Models installed for one user
+.RI ( ~/.local/share/inktex/models/
+by default).
+.TP
+.I /usr/share/inktex/models/
+Models installed system\-wide; more generally,
+.I inktex/models/
+under each of
+.BR XDG_DATA_DIRS .
+.TP
+.I /usr/share/dbus\-1/services/org.inktex.Recognizer.service
+The D\-Bus activation file that starts the service.
+.PP
+A model id found in several directories is taken from the first.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+An error, or for
+.BR recognize ,
+a result differing from its file's label.
+.TP
+.B 2
+Invalid command line.
+.SH BUGS
+The ONNX Runtime library in some distributions prints a few hundred
+.RB \(lq "Schema error" \(rq
+lines to standard error when a model loads.
+They are harmless.
+.SH EXAMPLES
+Install the TexTeller model, then recognize the sample ink:
+.PP
+.RS
+.EX
+tools/fetch\-texteller.sh
+inktex\-recognizer recognize tests/data/ink/*.json
+.EE
+.RE
+.PP
+Time recognition with 4 threads:
+.PP
+.RS
+.EX
+inktex\-recognizer bench \-\-threads 4 tests/data/ink/one\-half.json
+.EE
+.RE
+.SH SEE ALSO
+.BR inktex (7),
+.BR inktex\-ibus (1),
+.BR dbus\-daemon (1)

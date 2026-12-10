@@ -10,19 +10,23 @@ that accepts text input.
 - **Ink mode:** draw a formula with a stylus, a touchscreen or even a mouse,
   and insert it as LaTeX, or as Unicode where possible. *In development.*
 
-Recognition will run locally, on the CPU by default, with optional GPU and
-NPU backends.
+Recognition runs locally, on the CPU, with GPU and NPU backends planned.
+Ink never leaves the machine.
 
 ## Status
 
 Early development; there is no release yet. TeX mode works as an IBus
-engine. Ink mode, the fcitx5 frontend and the drawing pads are next (see the
+engine. The recognizer turns ink into LaTeX from the command line and over
+D-Bus, on the CPU. The fcitx5 frontend and the drawing pads, which make ink
+mode usable as an input method, are next (see the
 [milestones](doc/design/README.md#milestones)).
 
 ## Building
 
 Requirements: CMake 3.25+, Corrosion, a Rust toolchain (the version is
-pinned in `rust-toolchain.toml`), and IBus for the IBus engine.
+pinned in `rust-toolchain.toml`), IBus for the IBus engine, and ONNX Runtime
+(`libonnxruntime-dev` on Debian) for the recognizer. Configure with
+`-DINKTEX_ONNXRUNTIME=OFF` to build without ONNX Runtime.
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -38,6 +42,14 @@ cargo run -p inktex-ibus    # registers with the running ibus-daemon
 ibus engine inktex          # then type \alpha, x^2, \hat{x}, …
 ```
 
+To try recognition, fetch the TexTeller model (about 1.3 GB, Apache-2.0)
+and recognize the sample ink:
+
+```sh
+tools/fetch-texteller.sh    # installs to ~/.local/share/inktex/models
+cargo run --release -p inktex-recognizer -- recognize tests/data/ink/*.json
+```
+
 Contributors: see [AGENTS.md](AGENTS.md).
 
 ## Usage
@@ -46,6 +58,8 @@ The manual pages describe how to use InkTeX:
 
 - [`inktex(7)`](doc/man/inktex.7): the input method, its modes and keys
 - [`inktex-ibus(1)`](doc/man/inktex-ibus.1): the IBus engine program
+- [`inktex-recognizer(1)`](doc/man/inktex-recognizer.1): the recognizer
+  service and command-line tool
 
 From a source checkout: `man -l doc/man/inktex.7`.
 

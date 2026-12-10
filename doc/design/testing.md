@@ -61,8 +61,8 @@ Each test runs fully isolated from the user's desktop:
 | Test | What it checks | Skips without |
 |---|---|---|
 | `ibus_engine` | Private bus + `ibus-daemon`; engine registered in development mode; an IBus input context (Python bindings) sends keys; `\alpha␣` commits `α`, preedit and lookup table updates are as expected, focus-out and reset behave | `ibus-daemon`, IBus GI bindings |
-| `recognizer_stub` | Recognizer on a private bus with the deterministic stub backend: activation, `ListBackends`, `Recognize`, error paths | — |
-| `recognizer_model` | Real model on fixture strokes; expected LaTeX among the top candidates | model files |
+| `recognizer_dbus` | Recognizer started by D-Bus activation on a private bus, with the deterministic stub backend: `Recognize` (including scale invariance and empty ink), `ListBackends`, `ListModels`, `InvalidArgs` for bad input, idle exit and reactivation | `dbus-daemon`, Gio GI bindings |
+| `recognizer_model` | Real model on the fixture ink in `tests/data/ink`; the best candidate must equal each file's label (labels `integration` and `model`) | an installed model |
 | `fcitx5_addon` | fcitx5 with the addon; keys sent through fcitx5's D-Bus input-context interface; commits checked | `fcitx5` |
 | `fcitx5_wayland` | fcitx5 under headless sway (input-method-v2) with a text-input probe client | `sway`, `fcitx5` |
 | `pad_layer_shell` | Pad under headless sway: strokes reach the frontend; sway IPC confirms keyboard focus never left the target window | `sway` |
@@ -80,8 +80,12 @@ one real component boundary.
 
 ## Fixtures
 
-- **Strokes:** fixture ink is stored in the same versioned stroke format as
-  saved `InkDocument`s. These fixtures also seed the evaluation set.
-- **Models:** test models are not committed. `recognizer_model` reads a
-  model directory from an environment variable, and skips (exit code 77)
-  without one.
+- **Strokes:** fixture ink in `tests/data/ink` uses the ink file format
+  (JSON, carrying `STROKE_FORMAT_VERSION` and the expected LaTeX as
+  `label`; see `inktex-recognizer(1)`). These fixtures also seed the
+  evaluation set. `inktex-recognizer render` shows how a fixture looks to
+  the model.
+- **Models:** model weights are not committed. `recognizer_model` uses
+  `INKTEX_TEST_MODEL` (a model id or directory) or the first installed
+  model (`tools/fetch-texteller.sh`), and skips (exit code 77) without
+  one. It looks for models before isolating the test's HOME.

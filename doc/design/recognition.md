@@ -16,13 +16,19 @@ so that a stroke-based or hybrid model can be added later without changing
 what is captured.
 
 ### Rendering rules
-- Normalize the stroke coordinates.
-- Render anti-aliased black on white, with stroke width scaled to the
-  formula's bounding box.
-- Crop to the ink and pad the margins.
-- Resize to the model's input size, preserving aspect ratio.
-- The rendering code lives in inktex-core, so every backend sees identical
-  input.
+- Scale the ink so its bounding box is a fixed height (96 px by default).
+  Flat ink (a minus sign, a fraction bar) is scaled by a quarter of its
+  width instead, so it does not blow up; very wide ink is capped at a
+  maximum width (1600 px).
+- Render anti-aliased black on white with a fixed stroke width in output
+  pixels (3 px), round caps and joins. A single-point stroke is a dot.
+- Pad with a white margin (12 px).
+- The same shape drawn at any size gives the same image, so the input
+  device's resolution does not matter.
+- Models may override these values in their manifests.
+- The rendering code lives in inktex-core (`render.rs`), so every backend
+  sees identical input. Resizing to the model's input happens in the
+  recognizer, as model-specific preprocessing.
 
 ## Candidate models
 
@@ -39,6 +45,31 @@ what is captured.
 - Use **TexTeller** to bring up the pipeline, as a usable CPU model, and
   as the large GPU model.
 - Use **InkTeX's own small model** as the CPU default.
+
+## Models on disk
+
+A model is a directory holding a `model.toml` manifest, the model files, the
+tokenizer, and the license. The recognizer searches `$INKTEX_MODEL_PATH`,
+then `$XDG_DATA_HOME/inktex/models`, then `inktex/models` under each of
+`$XDG_DATA_DIRS`; the first directory holding an id wins.
+
+The manifest carries everything model-specific, so code does not hard-code
+any one model:
+
+- `format`: the manifest format version; a newer one is refused.
+- `id`, `name`, `license` (SPDX), `license_file`.
+- `architecture`: picks the decoding code (`vision-encoder-decoder`).
+- `block_kinds`: which block kinds the model recognizes whole (see
+  [structured-input.md](structured-input.md)).
+- `[files]`: encoder, decoder and tokenizer file names.
+- `[input]`: input size, mean, standard deviation, trim threshold.
+- `[decoder]`: start and end tokens, maximum output length.
+- `[render]`: optional overrides of the rendering rules.
+
+Unknown keys are errors, so a typo does not silently fall back to a
+default. TexTeller's manifest is `dist/models/texteller/model.toml`;
+`tools/fetch-texteller.sh` downloads the weights at a pinned revision,
+checks their hashes, and installs them with the manifest.
 
 ## TexTeller pipeline
 
@@ -64,6 +95,16 @@ what is captured.
 - **Detokenizing:** the tokenizer is RoBERTa byte-level BPE. Decoding ids to
   text only needs the vocabulary, the added-token list, and the inverse
   GPT-2 byte map, so no tokenizer library is required.
+- **Postprocessing:** trim whitespace and remove one outer pair of display
+  delimiters (`\[…\]`, `$$…$$`, `$…$`) if the model adds them; the commit
+  form decides how a formula is wrapped.
+- **Candidates:** greedy decoding gives one candidate, scored by the mean
+  log-probability of its tokens. More candidates need beam search.
+- **Cost on the CPU** (fp32, 8 threads, a formula of about 30 tokens):
+  encoding takes about 250 ms and decoding about 30 ms per token, so about
+  1.2 s per formula, almost all of it in the decoder. Loading the model
+  takes about 1.5 s, once per service start. `inktex-recognizer bench`
+  prints this breakdown.
 
 ## Own model
 

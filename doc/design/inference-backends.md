@@ -9,18 +9,24 @@ need to know which is in use.
 Inside the recognizer, each backend implements one Rust trait:
 
 ```rust
-trait Backend {
-    fn id(&self) -> &str;
-    fn available(&self) -> Availability;              // probe hardware/runtime
-    fn load(&mut self, model: &ModelSpec) -> Result<()>;
-    fn recognize(&mut self, image: &GrayImage, opts: &Options)
-        -> Result<Vec<Candidate>>;
+trait Backend: Send {
+    fn id(&self) -> &'static str;
+    fn recognize(&mut self, image: &GrayImage, max_candidates: usize)
+        -> Result<Vec<Candidate>, Error>;
+    fn last_timings(&self) -> Option<Timings>;  // for `bench`
 }
 ```
 
-- **Model packages:** a model is a directory with a manifest naming its
-  ONNX files, input size, vocabulary, decoding parameters, and the
-  backends known to work with it.
+- **Loading:** a backend is constructed with its model already loaded
+  (`OnnxBackend::load(model, threads)`), so a value of the trait is always
+  ready to recognize. `backends()` lists the backends compiled into the
+  build and whether each is available.
+- **Test backend:** the `stub` backend needs no model and returns a
+  deterministic description of the image it received. Integration tests
+  use it to exercise D-Bus, activation and rendering without a model.
+- **Model packages:** a model is a directory with a `model.toml` manifest
+  naming its files, input size and normalization, and decoding parameters
+  (see [recognition.md](recognition.md#models-on-disk)).
 - **Built-in vs plugins:** the CPU backend is compiled into the
   recognizer. The other backends are compiled in behind cargo features, or
   later loaded as plugins, so that each can ship as a separate package.
@@ -48,10 +54,18 @@ trait Backend {
   pinned exactly. The backend wraps it behind a thin internal adapter, so
   dropping down to `ort-sys` (pre-generated C API bindings) stays
   possible.
-- **Decoder interface:** the decoder runs through an internal seq2seq
-  interface, `encode(image)` then `step(cache, token) -> logits`. Greedy
-  and small-beam decoding are written once on top of it. IO binding is used
-  to hand the KV cache back without copies.
+- **Decoding:** greedy, with the merged decoder's KV cache. The cache is
+  copied between steps; handing it back through IO binding, and splitting
+  out an internal `encode(image)` / `step(cache, token)` interface for beam
+  search, are the next optimizations.
+- **Log noise:** Debian's `libonnxruntime` links the shared `libonnx`, and
+  both register the ONNX operator schemas, so loading a model prints a few
+  hundred "Schema error" lines to standard error. They are harmless; the
+  man page lists them under BUGS. Suppressing them would need redirecting
+  file descriptor 2 around session creation.
+- **Build option:** CMake's `INKTEX_ONNXRUNTIME` (cargo feature
+  `onnxruntime`, on by default) builds this backend. Without it the
+  recognizer has only the stub backend and needs no ONNX Runtime.
 - **Distribution builds of ONNX Runtime are typically CPU-only.** Debian's
   build, for example, includes the oneDNN CPU provider and no GPU
   providers. So the default must perform well on the CPU, which is why the
@@ -101,14 +115,16 @@ trait Backend {
 
 ## Selection
 
-- **Settings:** `backend = auto | cpu | vulkan | cuda | rocm | openvino | …`
-  and `model = <id>`.
+- **Settings:** `backend = auto | onnxruntime | stub`, growing to
+  `vulkan | cuda | rocm | openvino | …` as backends arrive, and
+  `model = <id>`.
 - **What `auto` does:**
   1. It probes the available backends.
   2. It picks the fastest backend validated for the chosen model.
   3. It falls back to the CPU on any load or runtime failure.
 - **Reporting:** `ListBackends` on the recognizer's D-Bus interface reports
   what is installed and usable, so a settings UI can show it.
-- **Benchmark:** a `inktex-recognizer bench` subcommand times every
-  available backend and model pair on a fixed set of inputs. The results
-  feed `auto` and help users choose.
+- **Benchmark:** `inktex-recognizer bench` times a backend and model on
+  given inputs, split into preprocessing, encoding and per-token decoding.
+  Running it over every available pair will feed `auto` and help users
+  choose.
