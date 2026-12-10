@@ -1,0 +1,78 @@
+.TH INKTEX\-IBUS 1 "" "InkTeX" "User Commands"
+.SH NAME
+inktex\-ibus \- the InkTeX engine for IBus
+.SH SYNOPSIS
+.B inktex\-ibus
+.RB [ \-\-ibus ]
+.br
+.B inktex\-ibus
+.BR \-\-version " | " \-\-help
+.SH DESCRIPTION
+.B inktex\-ibus
+is the IBus engine process of the InkTeX input method; see
+.BR inktex (7)
+for what the input method does.
+.PP
+Normally
+.BR ibus\-daemon (1)
+starts it on demand, as named in the installed component file, and users do
+not run it directly.
+.PP
+Run by hand without
+.BR \-\-ibus ,
+it is in development mode: it connects to the running
+.BR ibus\-daemon ,
+registers its component, and serves the
+.B inktex
+engine until the daemon exits. Select the engine with
+.BR "ibus engine inktex" .
+This needs no installation.
+.SH OPTIONS
+.TP
+.B \-\-ibus
+Started by
+.BR ibus\-daemon :
+own the component's bus name instead of registering the component.
+.TP
+.B \-\-version
+Print the version and exit.
+.TP
+.BR \-h ", " \-\-help
+Print a usage summary and exit.
+.SH ENVIRONMENT
+.TP
+.B IBUS_ADDRESS
+The address of
+.BR ibus\-daemon 's
+bus. When unset,
+.B inktex\-ibus
+reads it from the file named by
+.BR IBUS_ADDRESS_FILE ,
+or else from the daemon's per\-display address file under
+.IR $XDG_CONFIG_HOME/ibus/bus/ ,
+as other IBus clients do.
+.TP
+.B INKTEX_DEBUG
+When set, print debugging messages to standard error.
+.SH FILES
+.TP
+.I /usr/share/ibus/component/inktex.xml
+The IBus component file naming the engine and this program.
+.SH EXIT STATUS
+0 when the daemon goes away, 1 on errors (for example when no
+.B ibus\-daemon
+can be reached), 2 for unknown arguments.
+.SH EXAMPLES
+Try InkTeX in the current session without installing it, from a source
+checkout:
+.PP
+.RS
+.nf
+cargo run \-p inktex\-ibus &
+ibus engine inktex
+.fi
+.RE
+.SH SEE ALSO
+.BR inktex (7),
+.BR ibus (1),
+.BR ibus\-daemon (1)

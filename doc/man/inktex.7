@@ -1,0 +1,139 @@
+.TH INKTEX 7 "" "InkTeX" "Miscellaneous Information Manual"
+.SH NAME
+inktex \- input method for mathematics: type LaTeX, get Unicode
+.SH DESCRIPTION
+InkTeX is an input method. It works in any application that accepts text,
+through the desktop's input method framework: IBus on GNOME, and (planned)
+fcitx5 on KDE Plasma and wlroots compositors.
+.PP
+It has two modes:
+.TP
+.B TeX mode
+Typed LaTeX commands become Unicode as you type:
+.B \e\&alpha
+becomes \(*a,
+.B x^2
+becomes x\(S2.
+Described below.
+.TP
+.B Ink mode
+(Not yet available.) Draw a formula with a stylus, a touchscreen or a mouse,
+and insert it as LaTeX.
+.SH SELECTING INKTEX
+With IBus, add InkTeX as an input source in the desktop's keyboard settings,
+or select it for the session with
+.PP
+.RS
+.B ibus engine inktex
+.RE
+.PP
+Switch back with the desktop's usual input source shortcut.
+.SH TEX MODE
+Outside of a command, keys pass through unchanged: TeX mode does not get in
+the way of ordinary typing.
+.SS Commands
+Typing
+.B \e
+starts a command. The command shows underlined at the cursor (the
+.IR preedit ),
+with a list of matching symbols below it: typing
+.B \e\&al
+offers \(*a
+.RB ( \e\&alpha ),
+\(Ah
+.RB ( \e\&aleph ),
+and so on. An exact match is listed first, then shorter commands before
+longer ones.
+.PP
+A command name is a run of letters, as in TeX: letters always extend it.
+Any other character ends the command and is typed as usual, so
+.B a \e\&to b
+gives a \(-> b.
+When the command ends, InkTeX inserts:
+.IP \(bu 3
+the highlighted symbol, if one was chosen in the list; otherwise
+.IP \(bu 3
+the exact match for the command; otherwise
+.IP \(bu 3
+the command's text, unchanged.
+.PP
+A
+.BR \e ,
+.B ^
+or
+.B _
+ends a command and starts the next one straight away:
+.B \e\&alpha\e\&beta
+gives \(*a\(*b.
+.SS Keys while composing
+.TP
+.B Tab
+Insert the highlighted symbol, or the first one in the list.
+.TP
+.BR 1 \(en 9
+Insert that entry from the visible page of the list (only where no command
+continues with that digit).
+.TP
+.BR Up ", " Down ", " "Page Up" ", " "Page Down"
+Move the highlight.
+.TP
+.B Enter
+End the command, like a space, but type nothing after it.
+.TP
+.BR Escape ", " Shift+Space
+Insert the command's text unconverted.
+.TP
+.B Backspace
+Edit the command. Deleting the
+.B \e
+cancels it.
+.PP
+A shortcut (a key with Control, Alt or Super), or a key TeX mode does not
+use, inserts the command's text unconverted and then reaches the
+application as usual. If the application loses focus mid-command, the
+command's text is inserted unconverted, so nothing typed is lost.
+.SS Superscripts and subscripts
+.B ^
+and
+.B _
+followed by one character, or by a group in braces, give Unicode
+superscripts and subscripts where Unicode has them:
+.RS
+.nf
+x^2       \(-> x\(S2
+a_i       \(-> a\[u1D62]
+x^{10}    \(-> x\(S1\[u2070]
+.fi
+.RE
+.PP
+If any character has no Unicode superscript or subscript form, the input is
+kept as typed (for example
+.BR e^{i\e\&pi} ).
+.SS Accents
+Accent commands followed by a single character in braces combine with it:
+.RS
+.nf
+\e\&hat{x}   \(-> x\[u0302]
+\e\&vec{v}   \(-> v\[u20D7]
+.fi
+.RE
+.PP
+A group of more than one character is kept as typed, because Unicode has no
+wide accents.
+.SS Symbols
+The symbol list is generated from the Julia language's LaTeX symbol table and
+covers about 2,500 commands: Greek letters, operators, relations, arrows,
+math alphabets (for example
+.B \e\&bbR
+for \[u211D]
+and
+.B \e\&bfA
+for \[u1D400]),
+and superscript and subscript characters.
+.SH SEE ALSO
+.BR inktex\-ibus (1),
+.BR ibus (1)
+.PP
+Design documents:
+.UR https://github.com/TheCleaners/inktex/tree/main/doc/design
+.UE

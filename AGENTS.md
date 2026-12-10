@@ -21,6 +21,7 @@ crates/inktex-ibus/     IBus frontend (Rust, zbus; no libibus)
   src/engine.rs         Factory / Engine / Service objects
 dist/                   files installed as-is or after configure_file
 doc/design/             design documents
+doc/man/                manual pages (roff), installed by CMake
 tests/integration/      integration tests (Python + gi) and their helpers
 tools/                  generators (symbol table)
 CMakeLists.txt          top-level build: Corrosion for Rust, CPack, CTest
@@ -88,7 +89,19 @@ ibus engine inktex            # select it; switch back with your usual engine
 - Every behaviour change comes with a test that fails without it.
 
 ### Documentation
-- When behaviour changes, update the design docs in the same commit.
+- **User-facing docs stay current.** A change users can notice updates, in
+  the same commit:
+  - the man pages in `doc/man/`: `inktex(7)` for input method behaviour,
+    one section 1 page per program (options, environment, files, exit
+    status)
+  - `README.md` (status, building, trying it)
+  - the design docs
+- New programs get a man page when they are added: add it to
+  `INKTEX_MANPAGES` in `CMakeLists.txt` (configuring fails if a page in
+  `doc/man/` is missing there). Pages are plain roff. In the source, the
+  `.TH` date and version are left empty (`""` and `"InkTeX"`); the build
+  stamps the installed copies. The `man_*` tests check them with
+  `groff -ww` and CHECKSTYLE.
 - Docs describe the design in the present tense. Keep out machine-specific
   details, quotes from discussions, and dated history ("decided on …").
   Unverified assumptions go in `doc/design/open-questions.md`.

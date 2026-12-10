@@ -5,13 +5,12 @@ Draw math, get LaTeX.
 InkTeX is an input method for entering mathematics. It works in any application
 that accepts text input.
 
-- **Ink mode:** draw a formula with a stylus, a touchscreen or even a mouse,
-  and InkTeX recognizes it as LaTeX. You can insert the result as LaTeX
-  source or as Unicode.
 - **TeX mode:** type LaTeX commands and get Unicode as you go: `\alpha` → `α`,
-  `\to` → `→`, `x^2` → `x²`.
+  `\to` → `→`, `x^2` → `x²`. *Available with IBus.*
+- **Ink mode:** draw a formula with a stylus, a touchscreen or even a mouse,
+  and insert it as LaTeX, or as Unicode where possible. *In development.*
 
-Recognition runs locally. It uses the CPU by default, with optional GPU and
+Recognition will run locally, on the CPU by default, with optional GPU and
 NPU backends.
 
 ## Status
@@ -41,6 +40,15 @@ ibus engine inktex          # then type \alpha, x^2, \hat{x}, …
 
 Contributors: see [AGENTS.md](AGENTS.md).
 
+## Usage
+
+The manual pages describe how to use InkTeX:
+
+- [`inktex(7)`](doc/man/inktex.7): the input method, its modes and keys
+- [`inktex-ibus(1)`](doc/man/inktex-ibus.1): the IBus engine program
+
+From a source checkout: `man -l doc/man/inktex.7`.
+
 ## Platforms
 
 - **Linux, first:**
@@ -54,10 +62,12 @@ The design documents are in [`doc/design/`](doc/design/README.md):
 
 - [Architecture](doc/design/architecture.md)
 - [Input modes](doc/design/input-modes.md)
+- [Structured input](doc/design/structured-input.md)
 - [Desktop integration](doc/design/desktop-integration.md)
 - [Recognition](doc/design/recognition.md)
 - [Inference backends](doc/design/inference-backends.md)
 - [Packaging](doc/design/packaging.md)
+- [Testing](doc/design/testing.md)
 - [Future platforms](doc/design/platforms.md)
 - [Open questions](doc/design/open-questions.md)
 
