@@ -222,6 +222,14 @@ if(BUILD_TESTING)
     endif()
   endif()
 
+  # TLA+ models (doc/formal), when the TLA+ tools are given.
+  set(TLA2TOOLS_JAR "" CACHE FILEPATH "tla2tools.jar, to model-check doc/formal")
+  if(TLA2TOOLS_JAR)
+    add_test(NAME formal_models
+             COMMAND "${CMAKE_SOURCE_DIR}/tools/check-models.sh" "${TLA2TOOLS_JAR}")
+    set_tests_properties(formal_models PROPERTIES LABELS formal TIMEOUT 1800)
+  endif()
+
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
     set(_it "${CMAKE_SOURCE_DIR}/tests/integration")

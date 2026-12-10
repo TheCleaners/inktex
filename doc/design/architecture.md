@@ -67,7 +67,11 @@
 - A separate process, started on demand through D-Bus activation. It loads
   its model on the first request and exits after a stretch of idleness
   (5 minutes by default), so the model's memory is not held all session.
-  It never exits while a request is running.
+- Exiting never loses a call: the service first releases its bus name, so
+  new calls activate a fresh instance, then drains the calls routed to it
+  before the release, and exits when none runs or has started for 2 s.
+  The protocol is specified and model-checked in
+  [`doc/formal/RecognizerIdle.tla`](../formal/README.md).
 - Recognition runs on one worker thread that owns the loaded model; D-Bus
   requests queue for it, so the bus side never blocks.
 - The same program is the command-line tool for trying models and backends

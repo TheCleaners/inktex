@@ -48,6 +48,10 @@ Tests run locally with CTest; there is no CI. They fall into two suites:
     memory after warm-up and its change after N recognitions. Growth that
     keeps rising with N is a leak; a fixed step is arena warm-up. `perf`
     and Valgrind's `massif` take it from there.
+- **Formal models:** concurrent protocols are specified in TLA+ in
+  `doc/formal/` and checked with TLC (`tools/check-models.sh`, or
+  `ctest -L formal` when configured with `-DTLA2TOOLS_JAR=…`). A protocol
+  that was simpler and wrong keeps a configuration that must fail.
 - **Rule:** unit tests never start daemons, touch the user's session, or
   need a display. Code that only works against real services belongs in
   the integration suite, so logic is kept out of the D-Bus and framework
@@ -78,7 +82,7 @@ Each test runs fully isolated from the user's desktop:
 | Test | What it checks | Skips without |
 |---|---|---|
 | `ibus_engine` | Private bus + `ibus-daemon`; engine registered in development mode; an IBus input context (Python bindings) sends keys; `\alpha␣` commits `α`, preedit and lookup table updates are as expected, focus-out and reset behave | `ibus-daemon`, IBus GI bindings |
-| `recognizer_dbus` | Recognizer started by D-Bus activation on a private bus, with the deterministic stub backend: `Recognize` (including scale invariance and empty ink), `ListBackends`, `ListModels`, `InvalidArgs` for bad input, idle exit and reactivation | `dbus-daemon`, Gio GI bindings |
+| `recognizer_dbus` | Recognizer started by D-Bus activation on a private bus, with the deterministic stub backend: `Recognize` (including scale invariance and empty ink), `ListBackends`, `ListModels`, `InvalidArgs` for bad input, idle exit and reactivation, and a call arriving while the service decides to exit (test-only knobs widen that window) | `dbus-daemon`, Gio GI bindings |
 | `recognizer_model` | Real model on the fixture ink in `tests/data/ink`; the best candidate must equal each file's label (labels `integration` and `model`) | an installed model |
 | `fcitx5_addon` | A real fcitx5 `Instance` in the test process, with only fcitx5's test frontend, test UI, test input method and the addon enabled, in a temporary HOME; the input context has the Preedit capability, like a real application; keys go in through the test frontend, which checks every commit; checked: plain typing passes through without preedit updates, preedit, candidates, scripts, paging with a click on the second page, Escape, and focus-out (fcitx5 commits the visible preedit) | fcitx5 development files (`Fcitx5ModuleTestFrontend`); built only with the addon |
 | `fcitx5_wayland` | fcitx5 under headless sway (input-method-v2) with a text-input probe client | `sway`, `fcitx5` |

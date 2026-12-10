@@ -67,7 +67,12 @@ def require(*tools):
 def isolate():
     """A fresh HOME and XDG directories; returns the work directory."""
     work = tempfile.mkdtemp(prefix="inktex-test-")
-    atexit.register(shutil.rmtree, work, ignore_errors=True)
+
+    def cleanup():
+        # Stop the processes first: daemons watch files in here.
+        _reap()
+        shutil.rmtree(work, ignore_errors=True)
+    atexit.register(cleanup)
     dirs = {
         "HOME": "home",
         "XDG_CONFIG_HOME": "config",

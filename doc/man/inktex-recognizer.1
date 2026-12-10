@@ -78,6 +78,9 @@ interface as
 .B org.inktex.Recognizer
 on the session bus.
 The model loads on the first request.
+When idle, the service releases the bus name first, so new requests start
+a fresh instance, and exits once the requests it already received are
+answered.
 .SH OPTIONS
 .TP
 .BI \-\-model " id\fR|\fPdir"

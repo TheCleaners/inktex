@@ -336,7 +336,7 @@ fn serve(o: &Options) -> Result<(), Error> {
         threads: o.threads,
     });
     let activity = service.activity();
-    let _conn = zbus::block_on(async {
+    let conn = zbus::block_on(async {
         zbus::connection::Builder::session()
             .name(service::BUS_NAME)
             .serve_at(service::OBJECT_PATH, service)
@@ -351,10 +351,39 @@ fn serve(o: &Options) -> Result<(), Error> {
     })?;
     // Requests are served by zbus's own threads; this one only watches for
     // idleness, so a large model does not stay in memory forever.
+    //
+    // Exiting must not lose a call already routed here
+    // (doc/formal/RecognizerIdle.tla): first release the name, so the bus
+    // sends new calls to a freshly activated instance; its reply comes
+    // after every call routed here before the release. Then drain: exit
+    // once no request runs and none has started for DRAIN_SECS, which
+    // covers the delay between reading a call and starting its handler.
+    const DRAIN_SECS: u64 = 2;
+    let mut released_at: Option<u64> = None;
     loop {
-        std::thread::sleep(Duration::from_secs(1));
-        if o.idle_timeout > 0 && activity.idle_secs(service::now_secs()) >= o.idle_timeout {
-            return Ok(());
+        std::thread::sleep(Duration::from_millis(250));
+        if o.idle_timeout == 0 {
+            continue;
+        }
+        let now = service::now_secs();
+        let idle = activity.idle_secs(now);
+        match released_at {
+            None if idle >= o.idle_timeout => {
+                eprintln!("inktex-recognizer: idle");
+                // Tests widen the window between deciding and acting.
+                if let Some(ms) = backend::test_knob("INKTEX_TEST_IDLE_PAUSE_MS") {
+                    std::thread::sleep(Duration::from_millis(ms));
+                }
+                if let Err(e) = zbus::block_on(conn.release_name(service::BUS_NAME)) {
+                    // Without the name, nothing new can arrive anyway.
+                    eprintln!("inktex-recognizer: releasing the bus name: {e}");
+                }
+                released_at = Some(service::now_secs());
+            }
+            Some(at) if idle >= DRAIN_SECS && now.saturating_sub(at) >= DRAIN_SECS => {
+                return Ok(());
+            }
+            _ => {}
         }
     }
 }

@@ -39,10 +39,23 @@ def main():
     log = os.path.join(work, "recognizer.log")
     # The bus starts the service; a wrapper sends its output to a log.
     wrapper = os.path.join(work, "recognizer.sh")
-    with open(wrapper, "w") as f:
-        f.write(f"#!/bin/sh\nexec {recognizer} serve --backend stub --idle-timeout 2 "
-                f">>{log} 2>&1\n")
-    os.chmod(wrapper, 0o755)
+
+    def write_wrapper(stub_delay_ms=0, idle_pause_ms=0):
+        # Rewritten between tests: each activation runs the current one.
+        with open(wrapper + ".new", "w") as f:
+            f.write("#!/bin/sh\n"
+                    f"export INKTEX_TEST_STUB_DELAY_MS={stub_delay_ms}\n"
+                    f"export INKTEX_TEST_IDLE_PAUSE_MS={idle_pause_ms}\n"
+                    f"exec {recognizer} serve --backend stub --idle-timeout 2 "
+                    f">>{log} 2>&1\n")
+        os.chmod(wrapper + ".new", 0o755)
+        os.replace(wrapper + ".new", wrapper)
+
+    def idle_lines():
+        with open(log) as f:
+            return f.read().count("inktex-recognizer: idle")
+
+    write_wrapper()
     with open(os.path.join(services, f"{NAME}.service"), "w") as f:
         f.write(f"[D-BUS Service]\nName={NAME}\nExec={wrapper}\n")
     inktest.private_session_bus(work, service_dirs=[services])
@@ -112,6 +125,22 @@ def main():
 
     # And activation brings it back.
     checks.eq("reactivated", len(call("Recognize", recognize(vee), "(a(sd))")), 1)
+
+    # A call arriving just as the service decides it is idle must still be
+    # answered (doc/formal/RecognizerIdle.tla). The next instance pauses
+    # between deciding and acting, and its stub takes longer than the
+    # pause, so the call is in flight while the service goes away.
+    inktest.wait_for(gone, timeout=15, step=0.2, what="idle exit")
+    write_wrapper(stub_delay_ms=2000, idle_pause_ms=1000)
+    checks.eq("slow instance answers", len(call("Recognize", recognize(vee), "(a(sd))")), 1)
+    idle_before = idle_lines()
+    inktest.wait_for(lambda: idle_lines() > idle_before, timeout=15, step=0.02,
+                     what="idle decision")
+    try:
+        got = call("Recognize", recognize(vee), "(a(sd))")
+        checks.eq("call during idle exit answered", len(got), 1)
+    except GLib.Error as e:
+        checks.true(f"call during idle exit answered ({e.message})", False)
     checks.exit()
 
 

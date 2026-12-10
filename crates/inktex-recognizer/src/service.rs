@@ -63,9 +63,11 @@ impl Activity {
         }
     }
 
-    /// Marks a request as running until the guard drops.
+    /// Marks a request as running until the guard drops. Starting counts
+    /// as activity too, for the drain after the name is released.
     pub fn begin(self: &Arc<Activity>) -> Busy {
         self.busy.fetch_add(1, Ordering::SeqCst);
+        self.last.store(now_secs(), Ordering::SeqCst);
         Busy(self.clone())
     }
 

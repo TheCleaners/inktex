@@ -34,6 +34,7 @@ dist/                   files installed as-is or after configure_file
   models/               model manifests (weights are downloaded, not committed)
 doc/design/             design documents
 doc/man/                manual pages (roff), installed by CMake
+doc/formal/             TLA+ models of concurrent protocols (TLC)
 tests/integration/      integration tests (Python + gi) and their helpers
 tests/data/ink/         labelled ink fixtures (ink file format)
 tests/capi/             the C ABI used from plain C
@@ -62,6 +63,10 @@ cmake --build build-asan && ctest --test-dir build-asan
 ```
 
 Run both before changing the C ABI or the fcitx5 addon.
+
+Concurrent protocols are modelled in TLA+ (`doc/formal/`). Changing one
+(for example the recognizer's idle exit) means changing its specification
+too, and checking it: `tools/check-models.sh path/to/tla2tools.jar`.
 
 The `recognizer_model` test needs a model: run `tools/fetch-texteller.sh`
 or set `INKTEX_TEST_MODEL` to a model directory; otherwise it is skipped.

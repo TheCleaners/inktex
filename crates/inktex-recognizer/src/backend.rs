@@ -62,6 +62,11 @@ pub fn backends() -> Vec<BackendInfo> {
     ]
 }
 
+/// A test-only setting from the environment, in milliseconds.
+pub fn test_knob(name: &str) -> Option<u64> {
+    std::env::var(name).ok()?.parse().ok()
+}
+
 /// A deterministic backend for tests: it reports the image's size and how
 /// much of it is ink, as `\stub{W}{H}{INK}`, so tests can check that the
 /// right region arrived.
@@ -74,6 +79,10 @@ impl Backend for StubBackend {
     }
 
     fn recognize(&mut self, image: &GrayImage, _max: usize) -> Result<Vec<Candidate>, Error> {
+        // Tests slow the stub down to keep a request in flight.
+        if let Some(ms) = test_knob("INKTEX_TEST_STUB_DELAY_MS") {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
         let ink = image.pixels.iter().filter(|&&p| p < 128).count();
         Ok(vec![Candidate {
             latex: format!("\\stub{{{}}}{{{}}}{{{ink}}}", image.width, image.height),
