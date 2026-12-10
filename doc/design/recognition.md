@@ -101,8 +101,10 @@ checks their hashes, and installs them with the manifest.
 - **Candidates:** greedy decoding gives one candidate, scored by the mean
   log-probability of its tokens. More candidates need beam search.
 - **Cost on the CPU** (fp32, 8 threads, a formula of about 30 tokens):
-  encoding takes about 250 ms and decoding about 30 ms per token, so about
-  1.2 s per formula, almost all of it in the decoder. Loading the model
+  encoding takes about 250 ms and decoding about 24 ms per token, so about
+  a second per formula, most of it in the decoder. Each token reads all of
+  the decoder's fp32 weights (about 0.9 GB), so decoding is bound by memory
+  bandwidth, and smaller weights are the main lever. Loading the model
   takes about 1.5 s, once per service start. `inktex-recognizer bench`
   prints this breakdown.
 
