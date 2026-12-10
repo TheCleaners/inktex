@@ -27,6 +27,10 @@ pub struct Manifest {
     pub license: String,
     #[serde(default = "default_license_file")]
     pub license_file: String,
+    /// When no model is chosen, the installed model with the highest
+    /// priority is used (ties: the first id in order).
+    #[serde(default)]
+    pub priority: i32,
     /// The architecture, which picks the decoding code.
     pub architecture: Architecture,
     /// Block kinds this model recognizes whole (see structured-input.md).
@@ -177,9 +181,21 @@ pub fn search_path() -> Vec<PathBuf> {
     dirs
 }
 
-/// All models in the search path; an id found twice is taken from the
-/// earlier directory.
+/// All models in the search path, preferred first (by priority, then id);
+/// an id found twice is taken from the earlier directory.
 pub fn discover() -> Vec<Model> {
+    let mut models = discover_unsorted();
+    sort_preferred(&mut models);
+    models
+}
+
+fn sort_preferred(models: &mut [Model]) {
+    models.sort_by(|a, b| {
+        (b.manifest.priority, &a.manifest.id).cmp(&(a.manifest.priority, &b.manifest.id))
+    });
+}
+
+fn discover_unsorted() -> Vec<Model> {
     let mut models: Vec<Model> = Vec::new();
     for dir in search_path() {
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -225,6 +241,23 @@ mod tests {
         assert_eq!(m.input.size, 448);
         assert_eq!(m.decoder.start_token, 0);
         assert_eq!(m.render_options(), RenderOptions::default());
+    }
+
+    #[test]
+    fn prefers_priority_then_id() {
+        let model = |id: &str, priority: i32| {
+            let mut manifest = Manifest::parse(TEXTELLER).unwrap();
+            manifest.id = id.into();
+            manifest.priority = priority;
+            Model {
+                dir: PathBuf::new(),
+                manifest,
+            }
+        };
+        let mut models = vec![model("b", 0), model("a-int8", 1), model("a", 0)];
+        sort_preferred(&mut models);
+        let ids: Vec<&str> = models.iter().map(|m| m.manifest.id.as_str()).collect();
+        assert_eq!(ids, ["a-int8", "a", "b"]);
     }
 
     #[test]

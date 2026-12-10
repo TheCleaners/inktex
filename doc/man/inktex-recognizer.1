@@ -78,8 +78,8 @@ The model loads on the first request.
 .TP
 .BI \-\-model " id\fR|\fPdir"
 The model to use: an installed model's id, or a model directory.
-The default is the first model found (see
-.BR FILES ).
+The default is the installed model with the highest priority (see
+.BR MODELS ).
 .TP
 .BI \-\-backend " name"
 .B onnxruntime
@@ -134,12 +134,23 @@ A model is a directory holding a
 .I model.toml
 manifest, the model's files, and its license.
 The manifest names the architecture, the files, and the input size and
-normalization the model expects.
+normalization the model expects, and a priority: when no model is chosen,
+the installed model with the highest priority is used.
 .PP
 The TexTeller model (about 1.3\~GB, Apache\-2.0) is installed with
 .B tools/fetch\-texteller.sh
 from the InkTeX source tree, which downloads it to
 .IR ~/.local/share/inktex/models/texteller .
+.B tools/quantize\-model.py
+makes an int8 variant of it next to it,
+.BR texteller\-int8 :
+about a third of the size, twice as fast on the CPU, and preferred when
+installed.
+It needs Python with the
+.B onnx
+and
+.B onnxruntime
+modules.
 .SH ENVIRONMENT
 .TP
 .B INKTEX_MODEL_PATH
@@ -184,11 +195,13 @@ The ONNX Runtime library in some distributions prints a few hundred
 lines to standard error when a model loads.
 They are harmless.
 .SH EXAMPLES
-Install the TexTeller model, then recognize the sample ink:
+Install the TexTeller model and its int8 variant, then recognize the
+sample ink:
 .PP
 .RS
 .EX
 tools/fetch\-texteller.sh
+tools/quantize\-model.py ~/.local/share/inktex/models/texteller
 inktex\-recognizer recognize tests/data/ink/*.json
 .EE
 .RE

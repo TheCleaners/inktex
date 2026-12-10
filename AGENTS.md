@@ -33,7 +33,7 @@ doc/design/             design documents
 doc/man/                manual pages (roff), installed by CMake
 tests/integration/      integration tests (Python + gi) and their helpers
 tests/data/ink/         labelled ink fixtures (ink file format)
-tools/                  generators (symbol table), model fetch script
+tools/                  generators (symbol table), model fetch and quantize
 CMakeLists.txt          top-level build: Corrosion for Rust, CPack, CTest
 ```
 

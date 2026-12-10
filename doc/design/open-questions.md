@@ -5,7 +5,8 @@ experiment yet. Each one is listed with how it will be settled.
 
 | Question | Why it matters | How to settle |
 |---|---|---|
-| How fast is TexTeller quantized (int8 on CPU, fp16 on GPU through Vulkan or WebGPU)? fp32 on CPU takes about a second per formula, most of it in the decoder at about 24 ms per token. | Whether TexTeller is interactive enough to be a CPU default until the own model exists | `inktex-recognizer bench` on quantized exports |
+| How fast is TexTeller on the GPU (fp16 through Vulkan or WebGPU)? On the CPU, int8 takes about 0.45 s for a 30-token formula and 0.27 s for a short one. | Whether a GPU tier is worth its packaging cost for TexTeller | `inktex-recognizer bench` once a GPU backend exists |
+| Does int8 quantization cost TexTeller accuracy on real ink? | Whether the int8 variant can be the default | Evaluation set, fp32 against int8 |
 | How well does TexTeller read real pen, touch and mouse ink, beyond the synthetic fixtures in `tests/data/ink`? | Whether the rendering rules (fixed ink height and stroke width) suit the model | Evaluation set; compare rendering settings |
 | Can an own 20–40M model come close to TexTeller's accuracy on mouse-drawn input? | The CPU default depends on it | Train, then evaluate on the InkTeX evaluation set |
 | What does ibus-daemon do with a commit when no input context is focused? | Correctness of the commit-on-refocus fallback | Test against IBus directly |

@@ -50,6 +50,10 @@ tools/fetch-texteller.sh    # installs to ~/.local/share/inktex/models
 cargo run --release -p inktex-recognizer -- recognize tests/data/ink/*.json
 ```
 
+`tools/quantize-model.py ~/.local/share/inktex/models/texteller` adds an
+int8 variant that is twice as fast on the CPU (it needs Python with the
+`onnx` and `onnxruntime` modules).
+
 Contributors: see [AGENTS.md](AGENTS.md).
 
 ## Usage

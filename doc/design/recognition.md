@@ -58,6 +58,8 @@ any one model:
 
 - `format`: the manifest format version; a newer one is refused.
 - `id`, `name`, `license` (SPDX), `license_file`.
+- `priority`: when no model is chosen, the installed model with the
+  highest priority is used (ties: first id).
 - `architecture`: picks the decoding code (`vision-encoder-decoder`).
 - `block_kinds`: which block kinds the model recognizes whole (see
   [structured-input.md](structured-input.md)).
@@ -70,6 +72,8 @@ Unknown keys are errors, so a typo does not silently fall back to a
 default. TexTeller's manifest is `dist/models/texteller/model.toml`;
 `tools/fetch-texteller.sh` downloads the weights at a pinned revision,
 checks their hashes, and installs them with the manifest.
+`tools/quantize-model.py` derives an int8 model directory from any model
+directory (id suffixed `-int8`, priority raised by one).
 
 ## TexTeller pipeline
 
@@ -100,13 +104,19 @@ checks their hashes, and installs them with the manifest.
   form decides how a formula is wrapped.
 - **Candidates:** greedy decoding gives one candidate, scored by the mean
   log-probability of its tokens. More candidates need beam search.
-- **Cost on the CPU** (fp32, 8 threads, a formula of about 30 tokens):
-  encoding takes about 250 ms and decoding about 24 ms per token, so about
-  a second per formula, most of it in the decoder. Each token reads all of
-  the decoder's fp32 weights (about 0.9 GB), so decoding is bound by memory
-  bandwidth, and smaller weights are the main lever. Loading the model
-  takes about 1.5 s, once per service start. `inktex-recognizer bench`
-  prints this breakdown.
+- **Cost on the CPU** (8 threads, a formula of about 30 tokens):
+
+  | Weights | Size | Encode | Decode per token | Total | Load |
+  |---|---|---|---|---|---|
+  | fp32 | 1.25 GB | 250 ms | 24 ms | ~0.95 s | 1.7 s |
+  | int8 (dynamic, MatMul/Gemm) | 0.37 GB | 170 ms | 10 ms | ~0.45 s | 0.8 s |
+
+  Each token reads all of the decoder's weights, so decoding is bound by
+  memory bandwidth: it stops improving beyond about 4 threads, while
+  encoding keeps scaling with threads. A short formula (7 tokens) takes
+  about 270 ms with int8. The int8 model gives the same results on the test
+  fixtures; its accuracy on real ink needs the evaluation set.
+  `inktex-recognizer bench` prints this breakdown. Loading the model
 
 ## Own model
 
