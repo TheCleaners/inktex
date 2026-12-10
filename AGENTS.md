@@ -1,0 +1,100 @@
+# AGENTS.md: InkTeX contributor guide
+
+This guide is for humans and LLM-driven agents working on InkTeX. Keep it
+in step with the code: if a change breaks a rule here, or changes a layer
+boundary or build invariant, update this file in the same commit.
+
+The design lives in [`doc/design/`](doc/design/README.md). It is the
+reference for *what* InkTeX does. This file covers *how* to work on it.
+
+## Source layout
+
+```
+crates/inktex-core/     platform-independent core (Rust; sync, no I/O)
+  src/symbols.rs        TeX command → Unicode table (data/symbols.tsv)
+  src/tex.rs            TeX mode state machine
+  src/ink.rs            ink document model, layout and assembly stages
+crates/inktex-ibus/     IBus frontend (Rust, zbus; no libibus)
+  src/address.rs        finding ibus-daemon's bus
+  src/wire.rs           IBus serialized objects
+  src/keys.rs           keysyms → core keys
+  src/engine.rs         Factory / Engine / Service objects
+dist/                   files installed as-is or after configure_file
+doc/design/             design documents
+tests/integration/      integration tests (Python + gi) and their helpers
+tools/                  generators (symbol table)
+CMakeLists.txt          top-level build: Corrosion for Rust, CPack, CTest
+```
+
+## Build and test
+
+```sh
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build -L unit          # fast; no daemons
+ctest --test-dir build -L integration   # real daemons; exit 77 = skipped
+cargo test --workspace                  # unit tests without CMake
+cargo clippy --workspace --all-targets  # must be clean
+```
+
+To try the IBus engine by hand inside a running IBus session:
+
+```sh
+cargo run -p inktex-ibus      # registers with the running ibus-daemon
+ibus engine inktex            # select it; switch back with your usual engine
+```
+
+## Rules
+
+### Layering
+- **inktex-core is synchronous and does no I/O.** No async, no D-Bus, no
+  files, no threads. Frontends translate framework events into core calls.
+  This keeps the core usable from fcitx5 (in-process C++), from future
+  TSF/IMK/Android shells, and from tests.
+- **Logic lives in the core; frontends are thin.** If a frontend needs a
+  decision (what to commit, what to show), add it to the core and test it
+  there.
+- **Layout and assembly are core stages.** The recognizer always sees one
+  region at a time (see `doc/design/structured-input.md`).
+- **The ink document is the only copy of the strokes.**
+
+### Wire formats
+- D-Bus interfaces are versioned (`org.inktex.Recognizer1`). Add optional
+  fields in `a{sv}` extras; an incompatible change is a new interface
+  number, never an in-place edit.
+- Stroke data carries `STROKE_FORMAT_VERSION`.
+- IBus structures in `wire.rs` follow IBus's own serialize functions field
+  for field; their unit tests pin the signatures.
+
+### Languages and toolchains
+- **Rust:** edition 2024, toolchain pinned in `rust-toolchain.toml`,
+  `rust-version` in `Cargo.toml` is the minimum supported version. `unsafe`
+  is denied workspace-wide; the C ABI module will be the one exception.
+- **C++:** C++20 or newer (`CMAKE_CXX_STANDARD 20`, no extensions).
+- **Dependencies:** prefer crates Debian already packages, with version
+  floors no higher than Debian's (see `doc/design/packaging.md`). Anything
+  heavy or vendor-specific goes behind an off-by-default feature.
+
+### Tests
+- **Unit tests** (`cargo test`) cover core behaviour, including property
+  tests for state machines and snapshot tests for wire formats. They never
+  start daemons or touch the user's session.
+- **Integration tests** (`tests/integration/*_test.py`) start real daemons,
+  isolated with `inktest.py`: a temporary HOME and XDG dirs, a private
+  D-Bus, no inherited display or IBus address, and every process stopped at
+  exit. A missing tool means exit code 77 (skipped), never a failure.
+- When debugging by hand, also isolate: never start daemons on the user's
+  session bus or IBus.
+- Every behaviour change comes with a test that fails without it.
+
+### Documentation
+- When behaviour changes, update the design docs in the same commit.
+- Docs describe the design in the present tense. Keep out machine-specific
+  details, quotes from discussions, and dated history ("decided on …").
+  Unverified assumptions go in `doc/design/open-questions.md`.
+
+### Data and licensing
+- Code is `MIT OR Apache-2.0`. Third-party data keeps its own license file
+  next to it (for example `crates/inktex-core/data/LICENSE.julia`).
+- The symbol table is generated: change `tools/gen-symbols.py` or the
+  overlay mechanism, not `symbols.tsv` by hand.

@@ -4,20 +4,43 @@
 
 TeX mode is the default whenever InkTeX is the active input method.
 
-- Typing `\` starts a preedit. Each further character narrows the
-  candidates: `\al` offers `α \alpha`, `ℵ \aleph`, and so on.
-- When the command is complete and unambiguous, typing a terminator commits
-  the symbol. Terminators are space, punctuation, or another `\`.
-  - Tab or the number keys pick a candidate.
-  - Escape commits the literal text.
-  - Shift+Space commits the command's text unconverted.
-- `^` and `_` followed by a character or a `{…}` group produce Unicode
-  superscripts and subscripts where they exist (`x^2` → `x²`, `a_i` → `aᵢ`).
-  When some character in the group has no Unicode form, the group is
-  committed as literal LaTeX.
-- Combining accents work the same way: `\hat{x}` → `x̂`, `\vec{v}` → `v⃗`.
-- Outside a preedit, keys pass through unchanged. TeX mode should not get in
-  the way of ordinary typing.
+- **Typing `\` starts a preedit.** Each further character narrows the
+  candidates: `\al` offers `α \alpha`, `ℵ \aleph`, and so on. An exact match
+  is listed first, then shorter commands before longer ones.
+- **A command name is a run of letters, as in TeX.** Letters always extend
+  it, even past a complete command: `\nota` is not `\not` followed by `a`.
+  Other characters extend it only where the table has such a command
+  (`\^2`, `\_+`).
+- **Any other character ends the command and is typed as usual.** This
+  includes space, punctuation and digits that extend nothing.
+  - If a candidate is highlighted, it is committed.
+  - Otherwise an exact match is committed.
+  - Otherwise the command's text is committed unchanged (`\alph,` stays as
+    typed).
+  - A following `\`, `^` or `_` starts the next composition straight away
+    (`\alpha\beta` → `αβ`).
+- **Picking and editing candidates:**
+  - **Tab** completes to the highlighted or first candidate.
+  - **Number keys** pick from the current page. They act as picks only when
+    no command continues with that digit.
+  - **Up, Down, Page Up and Page Down** move the highlight.
+  - **Enter** commits like a terminator but types nothing.
+  - **Escape** and **Shift+Space** commit the command's text unconverted.
+  - **Backspace** edits the command. Deleting the `\` ends the composition.
+- **Shortcuts end the composition.** A key with Control, Alt or Super, or a
+  key TeX mode has no use for, commits the composition's unconverted text
+  and then passes through to the application.
+- **Superscripts and subscripts:** `^` and `_`, followed by a character or a
+  `{…}` group, produce Unicode superscripts and subscripts where they exist
+  (`x^2` → `x²`, `a_i` → `aᵢ`, `x^{10}` → `x¹⁰`). If any character in the
+  group has no Unicode form, the group is committed as literal LaTeX. This
+  conversion can be turned off.
+- **Combining accents:** `\hat{x}` → `x̂`, `\vec{v}` → `v⃗`. A group of more
+  than one character stays literal, because Unicode has no wide accents.
+- **Focus loss:** when focus moves away mid-composition, the composition's
+  text is committed unconverted, so nothing typed is lost.
+- **Ordinary typing:** outside a preedit, keys pass through unchanged. TeX
+  mode should not get in the way of ordinary typing.
 
 The symbol table is generated at build time from a permissively licensed
 source. Julia's LaTeX-completion table (MIT) is the first choice. User

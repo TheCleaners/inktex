@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""The IBus engine against a real ibus-daemon.
+
+1. A private ibus-daemon (no panel, no config) on a private session bus.
+2. inktex-ibus in development mode registers its component with it.
+3. An IBus input context, as an application would hold, selects the engine
+   and sends key events; commits, preedits and lookup tables are checked.
+4. Destroying the context destroys its engine, and a new context still works.
+
+Skips (exit 77) without ibus-daemon, dbus-daemon or the IBus GI bindings.
+
+Usage: ibus_engine_test.py <inktex-ibus>
+"""
+import os
+import subprocess
+import sys
+
+import inktest
+
+KEYSYMS = {"\\": 0x5C, " ": 0x20}
+SHIFT = 1 << 0
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    engine_bin = os.path.abspath(sys.argv[1])
+    inktest.require("ibus-daemon")
+    try:
+        import gi
+        gi.require_version("IBus", "1.0")
+        from gi.repository import GLib, IBus
+    except (ImportError, ValueError) as e:
+        inktest.skip(f"IBus GI bindings: {e}")
+
+    work = inktest.isolate()
+    inktest.private_session_bus(work)
+    ibus_sock = os.path.join(work, "run", "ibus")
+    ibus_addr = f"unix:path={ibus_sock}"
+    os.environ["IBUS_ADDRESS"] = ibus_addr
+    daemon = inktest.start(
+        ["ibus-daemon", "--panel=disable", "--emoji-extension=disable",
+         "--config=disable", "--cache=none", f"--address={ibus_addr}"],
+        stdout=subprocess.DEVNULL, stderr=open(os.path.join(work, "ibus-daemon.log"), "w"))
+
+    # IBus.Bus is a process-wide singleton that does not retry a failed
+    # connection: create it only once the daemon is listening.
+    inktest.wait_for(lambda: os.path.exists(ibus_sock) or daemon.poll() is not None,
+                     what="ibus-daemon socket")
+    if daemon.poll() is not None:
+        print("FAIL  ibus-daemon exited at startup", file=sys.stderr)
+        sys.exit(1)
+    IBus.init()
+    bus = IBus.Bus()
+    if not bus.is_connected():
+        print("FAIL  cannot connect to ibus-daemon", file=sys.stderr)
+        sys.exit(1)
+
+    engine_log = os.path.join(work, "inktex-ibus.log")
+    engine = inktest.start([engine_bin], stderr=open(engine_log, "w"),
+                           env=dict(os.environ, INKTEX_DEBUG="1"))
+    inktest.show_logs_on_failure(os.path.join(work, "ibus-daemon.log"), engine_log)
+
+    def registered():
+        with open(engine_log) as f:
+            return "registered" in f.read() or engine.poll() is not None
+    inktest.wait_for(registered, what="engine registration")
+    if engine.poll() is not None:
+        print("FAIL  engine exited before registering", file=sys.stderr)
+        sys.exit(1)
+
+    ctx = GLib.MainContext.default()
+
+    def pump():
+        while ctx.iteration(False):
+            pass
+
+    checks = inktest.Checks()
+
+    class Client:
+        """An input context plus everything the engine sent it."""
+
+        def __init__(self):
+            self.ic = bus.create_input_context("inktex-test")
+            self.ic.set_capabilities(IBus.Capabilite.PREEDIT_TEXT
+                                     | IBus.Capabilite.LOOKUP_TABLE
+                                     | IBus.Capabilite.FOCUS)
+            self.commits = []
+            # libibus checks the objects it passes to handlers after they
+            # return; keep them alive so PyGObject does not free them first.
+            self.keep = []
+            self.preedit = ("", False)
+            self.table = ([], False)
+            self.ic.connect("commit-text",
+                            lambda _ic, t: (self.keep.append(t), self.commits.append(t.get_text())))
+            self.ic.connect("update-preedit-text",
+                            lambda _ic, t, _cur, vis: (self.keep.append(t),
+                                                       setattr(self, "preedit", (t.get_text(), vis))))
+            self.ic.connect("hide-preedit-text",
+                            lambda _ic: setattr(self, "preedit", (self.preedit[0], False)))
+            self.ic.connect("update-lookup-table", self._table)
+            self.ic.connect("hide-lookup-table",
+                            lambda _ic: setattr(self, "table", (self.table[0], False)))
+            self.ic.focus_in()
+            # IBus defaults to one engine for all contexts (use-global-engine),
+            # selected as `ibus engine inktex` does.
+            bus.set_global_engine("inktex")
+            inktest.wait_for(lambda: (e := self.ic.get_engine()) and e.get_name() == "inktex",
+                             what="engine selected", pump=pump)
+
+        def _table(self, _ic, table, visible):
+            self.keep.append(table)
+            cands = [table.get_candidate(i).get_text()
+                     for i in range(table.get_number_of_candidates())]
+            self.table = (cands, visible)
+
+        def key(self, keyval, state=0):
+            handled = self.ic.process_key_event(keyval, 0, state)
+            self.ic.process_key_event(keyval, 0, state | IBus.ModifierType.RELEASE_MASK)
+            pump()
+            return handled
+
+        def type(self, text):
+            """Types text; returns the characters the engine let through."""
+            passed = ""
+            for ch in text:
+                if not self.key(KEYSYMS.get(ch, IBus.unicode_to_keyval(ch))):
+                    passed += ch
+            # Signals arrive asynchronously: settle.
+            inktest.wait_for(lambda: True, timeout=0.2, pump=pump)
+            pump()
+            return passed
+
+        def settle(self):
+            for _ in range(10):
+                pump()
+                GLib.usleep(20000)
+
+    c = Client()
+    desc = bus.get_global_engine()
+    checks.eq("the daemon runs the registered engine",
+              (desc.get_name(), desc.get_longname(), desc.get_symbol()),
+              ("inktex", "InkTeX", "∫"))
+
+    passed = c.type("ab")
+    checks.eq("plain letters pass through", passed, "ab")
+    checks.eq("no commits for plain letters", c.commits, [])
+
+    c.type("\\al")
+    c.settle()
+    checks.eq("preedit while composing", c.preedit, ("\\al", True))
+    checks.true("lookup table shown", c.table[1])
+    checks.true("α offered", any(s.startswith("α") for s in c.table[0]))
+
+    c.type("pha ")
+    c.settle()
+    checks.eq("\\alpha<space> commits α and the space", c.commits, ["α "])
+    checks.eq("preedit hidden after commit", c.preedit[1], False)
+    checks.eq("lookup table hidden after commit", c.table[1], False)
+
+    c.commits.clear()
+    passed = c.type("x^2")
+    c.settle()
+    checks.eq("x passes, ^2 becomes ²", (passed, c.commits), ("x", ["²"]))
+
+    c.commits.clear()
+    c.type("\\to")
+    c.key(0xFF1B)  # Escape
+    c.settle()
+    checks.eq("Escape commits the command unconverted", c.commits, ["\\to"])
+
+    c.commits.clear()
+    c.type("\\alp")
+    c.ic.focus_out()
+    c.settle()
+    checks.eq("focus-out commits the unconverted preedit", c.commits, ["\\alp"])
+    c.ic.focus_in()
+    c.commits.clear()
+    passed = c.type("q")
+    checks.eq("after refocus, plain typing passes", passed, "q")
+
+    # Destroying the context destroys its engine; the engine process lives on.
+    c.ic.destroy()
+    c.settle()
+    checks.true("engine process survives Destroy", engine.poll() is None)
+    c2 = Client()
+    c2.type("\\beta ")
+    c2.settle()
+    checks.eq("a new context works after Destroy", c2.commits, ["β "])
+
+    daemon.terminate()
+    daemon.wait(timeout=5)
+    try:
+        engine.wait(timeout=5)
+        checks.true("engine exits when the daemon goes", True)
+    except subprocess.TimeoutExpired:
+        checks.true("engine exits when the daemon goes", False)
+    checks.exit()
+
+
+if __name__ == "__main__":
+    main()

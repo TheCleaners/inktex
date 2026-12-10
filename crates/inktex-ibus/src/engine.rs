@@ -1,0 +1,270 @@
+//! The IBus Factory, Engine and Service objects.
+
+use inktex_core::{Key, Modifiers, TexMode};
+use zbus::object_server::{ObjectServer, SignalEmitter};
+use zbus::{OwnedObjectPath, OwnedVariant, fdo, interface};
+
+use crate::{ENGINE_NAME, keys, wire};
+
+/// `IBusPreeditFocusMode`: the client commits a visible preedit when focus
+/// leaves, so focus loss never drops what was typed.
+const PREEDIT_COMMIT: u32 = 1;
+
+/// `org.freedesktop.IBus.Factory`: makes one engine per input context.
+#[derive(Default)]
+pub struct Factory {
+    next_id: u32,
+}
+
+#[interface(name = "org.freedesktop.IBus.Factory")]
+impl Factory {
+    async fn create_engine(
+        &mut self,
+        name: &str,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> fdo::Result<OwnedObjectPath> {
+        if name != ENGINE_NAME {
+            return Err(fdo::Error::InvalidArgs(format!("no engine named {name}")));
+        }
+        self.next_id += 1;
+        let path = format!("/org/freedesktop/IBus/Engine/{}", self.next_id);
+        server.at(path.as_str(), Engine::default()).await?;
+        server
+            .at(path.as_str(), Service { path: path.clone() })
+            .await?;
+        crate::debug(format_args!("created {path}"));
+        OwnedObjectPath::try_from(path).map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+}
+
+/// `org.freedesktop.IBus.Service`: the daemon destroys engines through it.
+pub struct Service {
+    path: String,
+}
+
+#[interface(name = "org.freedesktop.IBus.Service")]
+impl Service {
+    async fn destroy(&self, #[zbus(object_server)] server: &ObjectServer) -> fdo::Result<()> {
+        crate::debug(format_args!("destroying {}", self.path));
+        server.remove::<Engine, _>(self.path.as_str()).await?;
+        server.remove::<Service, _>(self.path.as_str()).await?;
+        Ok(())
+    }
+}
+
+/// `org.freedesktop.IBus.Engine`: TeX mode for one input context.
+#[derive(Default)]
+pub struct Engine {
+    tex: TexMode,
+    /// What the panel currently shows, so updates are only sent on change.
+    shown_preedit: String,
+    shown_candidates: Option<(Vec<String>, Option<usize>)>,
+    content_type: (u32, u32),
+}
+
+impl Engine {
+    /// Commits `commit`, then brings the preedit and candidates up to date.
+    async fn sync(&mut self, emitter: &SignalEmitter<'_>, commit: &str) -> zbus::Result<()> {
+        if !commit.is_empty() {
+            Self::commit_text(emitter, &wire::text(commit)).await?;
+        }
+        let preedit = self.tex.preedit();
+        if preedit != self.shown_preedit {
+            let cursor = preedit.chars().count() as u32;
+            Self::update_preedit_text(
+                emitter,
+                &wire::underlined_text(&preedit),
+                cursor,
+                !preedit.is_empty(),
+                PREEDIT_COMMIT,
+            )
+            .await?;
+            self.shown_preedit = preedit;
+        }
+        let candidates: Vec<String> = self
+            .tex
+            .candidates()
+            .into_iter()
+            .map(|c| {
+                if c.command.is_empty() {
+                    c.text
+                } else {
+                    format!("{}  {}", c.text, c.command)
+                }
+            })
+            .collect();
+        let state = (!candidates.is_empty()).then(|| (candidates, self.tex.cursor()));
+        if state != self.shown_candidates {
+            let page_size = self.tex.config().page_size as u32;
+            let (table, visible) = match &state {
+                Some((c, cursor)) => (wire::lookup_table(c, page_size, *cursor), true),
+                None => (wire::lookup_table(&[], page_size, None), false),
+            };
+            Self::update_lookup_table(emitter, &table, visible).await?;
+            self.shown_candidates = state;
+        }
+        Ok(())
+    }
+
+    /// Ends any composition without committing it (the client commits a
+    /// visible preedit itself on focus-out) and hides it.
+    async fn abandon(&mut self, emitter: &SignalEmitter<'_>) -> zbus::Result<()> {
+        self.tex.reset();
+        self.sync(emitter, "").await
+    }
+
+    async fn feed(&mut self, emitter: &SignalEmitter<'_>, key: Key) -> fdo::Result<()> {
+        let r = self.tex.process_key(key, Modifiers::NONE);
+        Ok(self.sync(emitter, &r.commit).await?)
+    }
+}
+
+#[interface(name = "org.freedesktop.IBus.Engine")]
+impl Engine {
+    async fn process_key_event(
+        &mut self,
+        keyval: u32,
+        _keycode: u32,
+        state: u32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<bool> {
+        let Some((key, mods)) = keys::translate(keyval, state) else {
+            return Ok(false);
+        };
+        let r = self.tex.process_key(key, mods);
+        self.sync(&emitter, &r.commit).await?;
+        Ok(r.handled)
+    }
+
+    async fn candidate_clicked(
+        &mut self,
+        index: u32,
+        _button: u32,
+        _state: u32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        let commit = self.tex.select(index as usize).unwrap_or_default();
+        Ok(self.sync(&emitter, &commit).await?)
+    }
+
+    async fn page_up(&mut self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> fdo::Result<()> {
+        self.feed(&e, Key::PageUp).await
+    }
+
+    async fn page_down(&mut self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> fdo::Result<()> {
+        self.feed(&e, Key::PageDown).await
+    }
+
+    async fn cursor_up(&mut self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> fdo::Result<()> {
+        self.feed(&e, Key::Up).await
+    }
+
+    async fn cursor_down(
+        &mut self,
+        #[zbus(signal_emitter)] e: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        self.feed(&e, Key::Down).await
+    }
+
+    async fn focus_in(&mut self) {}
+
+    async fn focus_in_id(&mut self, _object_path: &str, _client: &str) {}
+
+    async fn focus_out(&mut self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> fdo::Result<()> {
+        Ok(self.abandon(&e).await?)
+    }
+
+    async fn focus_out_id(
+        &mut self,
+        _object_path: &str,
+        #[zbus(signal_emitter)] e: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        Ok(self.abandon(&e).await?)
+    }
+
+    async fn reset(&mut self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> fdo::Result<()> {
+        Ok(self.abandon(&e).await?)
+    }
+
+    async fn enable(&mut self) {}
+
+    async fn disable(&mut self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> fdo::Result<()> {
+        Ok(self.abandon(&e).await?)
+    }
+
+    async fn set_cursor_location(&mut self, _x: i32, _y: i32, _w: i32, _h: i32) {}
+
+    async fn set_capabilities(&mut self, _caps: u32) {}
+
+    async fn set_surrounding_text(&mut self, _text: OwnedVariant, _cursor: u32, _anchor: u32) {}
+
+    async fn property_activate(&mut self, _name: &str, _state: u32) {}
+
+    async fn property_show(&mut self, _name: &str) {}
+
+    async fn property_hide(&mut self, _name: &str) {}
+
+    async fn process_hand_writing_event(&mut self, _coordinates: Vec<f64>) {}
+
+    async fn cancel_hand_writing(&mut self, _n_strokes: u32) {}
+
+    async fn panel_extension_received(&mut self, _event: OwnedVariant) {}
+
+    async fn panel_extension_register_keys(&mut self, _data: OwnedVariant) {}
+
+    /// Whether the daemon should call `FocusInId`/`FocusOutId`.
+    #[zbus(property)]
+    fn focus_id(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn active_surrounding_text(&self) -> bool {
+        false
+    }
+
+    /// (purpose, hints) of the focused field.
+    #[zbus(property)]
+    fn content_type(&self) -> (u32, u32) {
+        self.content_type
+    }
+
+    #[zbus(property)]
+    fn set_content_type(&mut self, value: (u32, u32)) {
+        self.content_type = value;
+    }
+
+    #[zbus(signal)]
+    async fn commit_text(emitter: &SignalEmitter<'_>, text: &OwnedVariant) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn update_preedit_text(
+        emitter: &SignalEmitter<'_>,
+        text: &OwnedVariant,
+        cursor_pos: u32,
+        visible: bool,
+        mode: u32,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn update_auxiliary_text(
+        emitter: &SignalEmitter<'_>,
+        text: &OwnedVariant,
+        visible: bool,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn update_lookup_table(
+        emitter: &SignalEmitter<'_>,
+        table: &OwnedVariant,
+        visible: bool,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn forward_key_event(
+        emitter: &SignalEmitter<'_>,
+        keyval: u32,
+        keycode: u32,
+        state: u32,
+    ) -> zbus::Result<()>;
+}

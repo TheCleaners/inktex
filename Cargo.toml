@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["crates/inktex-core", "crates/inktex-ibus"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/TheCleaners/inktex"
+homepage = "https://github.com/TheCleaners/inktex"
+
+[workspace.dependencies]
+inktex-core = { path = "crates/inktex-core", version = "0.1.0" }
+# Version floors match what Debian packages, so distribution builds can use them.
+zbus = { version = "6.3", default-features = false, features = ["default-rt", "proxy", "service"] }
+serde = { version = "1.0", features = ["derive"] }
+insta = "1.40"
+proptest = "1.6"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"

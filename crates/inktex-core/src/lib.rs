@@ -1,0 +1,11 @@
+//! Platform-independent core of the InkTeX input method.
+//!
+//! Synchronous and free of I/O: frontends (IBus, fcitx5, and later other
+//! platforms) translate their framework's events into calls here and render
+//! what comes back. See `doc/design/architecture.md`.
+
+pub mod ink;
+pub mod symbols;
+pub mod tex;
+
+pub use tex::{Candidate, Key, KeyResult, Modifiers, TexConfig, TexMode};

@@ -16,7 +16,30 @@ NPU backends.
 
 ## Status
 
-InkTeX is at the design stage. There is no usable release yet.
+Early development; there is no release yet. TeX mode works as an IBus
+engine. Ink mode, the fcitx5 frontend and the drawing pads are next (see the
+[milestones](doc/design/README.md#milestones)).
+
+## Building
+
+Requirements: CMake 3.25+, Corrosion, a Rust toolchain (the version is
+pinned in `rust-toolchain.toml`), and IBus for the IBus engine.
+
+```sh
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build -L unit
+ctest --test-dir build -L integration
+```
+
+To try TeX mode in a running IBus session, without installing:
+
+```sh
+cargo run -p inktex-ibus    # registers with the running ibus-daemon
+ibus engine inktex          # then type \alpha, x^2, \hat{x}, …
+```
+
+Contributors: see [AGENTS.md](AGENTS.md).
 
 ## Platforms
 

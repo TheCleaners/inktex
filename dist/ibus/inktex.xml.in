@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IBus component for InkTeX. Keep in step with component() in
+     crates/inktex-ibus/src/main.rs (a unit test checks the shared fields). -->
+<component>
+  <name>org.inktex.IBus</name>
+  <description>InkTeX input method</description>
+  <exec>@INKTEX_IBUS_EXEC@ --ibus</exec>
+  <version>@PROJECT_VERSION@</version>
+  <author>The InkTeX contributors</author>
+  <license>MIT OR Apache-2.0</license>
+  <homepage>https://github.com/TheCleaners/inktex</homepage>
+  <textdomain>inktex</textdomain>
+  <engines>
+    <engine>
+      <name>inktex</name>
+      <longname>InkTeX</longname>
+      <description>Type LaTeX, get Unicode; draw math, get LaTeX</description>
+      <language>other</language>
+      <license>MIT OR Apache-2.0</license>
+      <author>The InkTeX contributors</author>
+      <layout>default</layout>
+      <rank>0</rank>
+      <symbol>∫</symbol>
+    </engine>
+  </engines>
+</component>
