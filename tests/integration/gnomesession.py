@@ -245,9 +245,9 @@ class Session:
                         value], check=True, timeout=10)
         time.sleep(0.5)
 
-    def show_pad(self, env):
+    def show_pad(self, env, *args):
         """Runs `inktex-pad`, which hands over to the extension and exits."""
-        shown = subprocess.run([self.pad_bin], env=dict(env, INKTEX_DEBUG="1"),
+        shown = subprocess.run([self.pad_bin, *args], env=dict(env, INKTEX_DEBUG="1"),
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                timeout=30)
         with open(self.logs["pad"], "a") as f:

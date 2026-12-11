@@ -196,3 +196,12 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn the_pad_closes_after_an_insert_unless_pinned() {
+    assert!(closes_after_insert(false, false));
+    assert!(!closes_after_insert(true, false));
+    // Opened for one formula: closes even when pinned.
+    assert!(closes_after_insert(true, true));
+    assert!(closes_after_insert(false, true));
+}

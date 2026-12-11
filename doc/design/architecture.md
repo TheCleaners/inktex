@@ -206,6 +206,13 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
       committed is false when no frontend took it (the extension then
       inserts text through the shell's input method, or copies it to the
       clipboard)
+  Pick(u index) -> (s text, b committed, b closes)
+      Choose, and whether the pad closes after the insert (opened for one
+      formula, or not pinned; inktex-core's closes_after_insert)
+  Once()                        the pad was opened for one formula
+                                (inktex-pad --once)
+  GetPinned() -> (b pinned)
+  SetPinned(b pinned)           remembered in pad.json with the placement
   GetState() -> (s status, s message, as candidates, aa(dd) strokes)
   Preview(as candidates) -> (as previews)
       each candidate as the pad shows it (inktex-core's preview)

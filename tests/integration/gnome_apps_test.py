@@ -199,6 +199,10 @@ def main():
         checks.eq("a plain layout types a backslash", page.text(), before + "\\")
         time.sleep(0.2)
         before = page.text()
+        # The pad closed after the insert; open it again.
+        inktest.wait_for(lambda: log_has("shell", "inktex-shell: hidden"),
+                         what="the pad closing after the insert")
+        checks.true("the pad opens again", session.show_pad(dict(os.environ)))
         session.draw_stroke()
         session.candidates_ready(2)
         session.click("candidate0")

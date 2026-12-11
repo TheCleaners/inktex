@@ -48,6 +48,21 @@ pub fn show() -> bool {
     }
 }
 
+/// Tells the ink service that the pad was opened for one formula (it
+/// starts the service if needed).
+pub fn once() -> bool {
+    let told = zbus::block_on(async {
+        let conn = Connection::session().await?;
+        conn.call_method(Some(BUS_NAME), OBJECT_PATH, Some(INTERFACE), "Once", &())
+            .await
+            .map(|_| ())
+    });
+    if let Err(e) = &told {
+        eprintln!("inktex-pad: cannot open the pad for one formula: {e}");
+    }
+    told.is_ok()
+}
+
 /// Serves `org.inktex.Ink1` until `Close`, or until the bus goes.
 pub fn serve() -> glib::ExitCode {
     let main_loop = glib::MainLoop::new(None, false);
@@ -189,17 +204,25 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
             }
             Err(e) => invalid(conn, &header, e).await,
         },
-        "Choose" => match body.deserialize::<u32>() {
+        // Pick: Choose, and whether the pad closes now.
+        "Choose" | "Pick" => match body.deserialize::<u32>() {
             // The commit takes a round trip to the frontend: answer when
             // it is done, without holding up other calls.
             Ok(index) => {
                 let (conn, ink, msg) = (conn.clone(), ink.clone(), msg.clone());
+                let pick = member == "Pick";
                 glib::MainContext::default().spawn_local(async move {
-                    let answer = match ink::choose(&ink, index as usize).await {
+                    let (text, sent) = match ink::choose(&ink, index as usize).await {
                         Some((text, sent)) => (text, sent.is_ok()),
                         None => (String::new(), false),
                     };
-                    let _ = reply(&conn, &msg.header(), &answer).await;
+                    let header = msg.header();
+                    let _ = if pick {
+                        let closes = !text.is_empty() && ink::closes_after_insert(&ink);
+                        reply(&conn, &header, &(text, sent, closes)).await
+                    } else {
+                        reply(&conn, &header, &(text, sent)).await
+                    };
                 });
                 Ok(())
             }
@@ -253,6 +276,18 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
                     canvas_width,
                     canvas_height,
                 });
+                reply(conn, &header, &()).await
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
+        "Once" => {
+            ink::set_once(ink);
+            reply(conn, &header, &()).await
+        }
+        "GetPinned" => reply(conn, &header, &crate::placement::pinned()).await,
+        "SetPinned" => match body.deserialize::<bool>() {
+            Ok(pinned) => {
+                crate::placement::set_pinned(pinned);
                 reply(conn, &header, &()).await
             }
             Err(e) => invalid(conn, &header, e).await,

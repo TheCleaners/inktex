@@ -225,5 +225,12 @@ impl InkSession {
     }
 }
 
+/// Whether the pad closes once a formula is inserted: always when it was
+/// opened for one formula, otherwise unless the user pinned it open for
+/// more.
+pub fn closes_after_insert(pinned: bool, once: bool) -> bool {
+    once || !pinned
+}
+
 #[cfg(test)]
 mod tests;

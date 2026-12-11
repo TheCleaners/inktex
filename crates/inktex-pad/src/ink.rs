@@ -22,6 +22,8 @@ pub struct Ink {
     conn: Option<zbus::Connection>,
     /// Called after every change to the session's state.
     listener: Option<Rc<dyn Fn()>>,
+    /// Opened for one formula (`inktex-pad --once`): close after it.
+    once: bool,
 }
 
 pub type SharedInk = Rc<RefCell<Ink>>;
@@ -32,7 +34,20 @@ pub fn new(conn: Option<zbus::Connection>) -> SharedInk {
         generation: 0,
         conn,
         listener: None,
+        once: false,
     }))
+}
+
+/// The pad was opened for one formula.
+pub fn set_once(ink: &SharedInk) {
+    ink.borrow_mut().once = true;
+    debug!("once");
+}
+
+/// Whether the pad closes after an insert: opened for one formula, or not
+/// pinned open.
+pub fn closes_after_insert(ink: &SharedInk) -> bool {
+    inktex_core::session::closes_after_insert(crate::placement::pinned(), ink.borrow().once)
 }
 
 pub fn set_listener(ink: &SharedInk, f: impl Fn() + 'static) {

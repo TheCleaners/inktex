@@ -101,6 +101,16 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
 - **Candidate previews:** the extension asks `inktex-pad --shell` for
   each candidate's preview (`Ink1.Preview`) and shows it above the LaTeX,
   as the window pad does; the rendering is the core's.
+- **After an insert:** the pad closes unless pinned open; opened with
+  `inktex-pad --once` it closes whatever the pin. The rule is the core's
+  (`closes_after_insert`); the pin is remembered with the placement. Both
+  pads glow green over the canvas for a moment and fade out when closing,
+  so the insert is seen without a message to read.
+- **Full-screen windows:** a full-screen window is normally sent straight
+  to the display, above the shell's chrome. While the pad is shown the
+  extension turns that off (`global.compositor.disable_unredirect()`, as
+  the on-screen keyboard does), so the pad shows over it. The headless
+  test session composites everything, so the test cannot check this.
 - **Moving and resizing:** the grip along the top moves the pad and the
   corner at the bottom right resizes the canvas. Over an application
   window the pointer's events go to the application, so while the button

@@ -323,6 +323,13 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     pad = Lines(pad_proc, "the pad")
     pad.until(lambda line: line == "inktex-pad: ready layer-shell=true", "the pad")
 
+    def pad_state():
+        try:
+            with open(os.path.join(os.environ["XDG_STATE_HOME"], "inktex", "pad.json")) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
     def geometry(name):
         line = pad.until(lambda line: line.startswith(f"inktex-pad: geometry {name} "),
                          f"the position of {name}")
@@ -393,6 +400,17 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
         time.sleep(0.2)
         subprocess.run(["grim", shot], check=False, timeout=10)
 
+    def click(name):
+        bx, by, bw, bh = geometry(name)
+        keys.send(f"move {bx + bw // 2} {by + bh // 2}")
+        keys.send("down")
+        keys.send("up")
+
+    # The pin keeps the pad open after an insert, and is remembered.
+    click("pin")
+    inktest.wait_for(lambda: pad_state().get("pinned") is True, what="the pin remembered")
+    checks.true("the pin is remembered", pad_state().get("pinned") is True)
+
     # Clicking the candidate commits it to the entry through fcitx5.
     bx, by, bw, bh = geometry("candidate0")
     before = last_text()
@@ -407,6 +425,10 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     pad.until(lambda line: "via frontend" in line, "the commit report")
     checks.true("the commit went through the frontend",
                 any("via frontend" in line for line in pad.lines))
+    pad.until(lambda line: line.startswith("inktex-pad: inserted"), "the insert shown")
+    checks.true("pinned, the pad stays open after an insert",
+                any(line == "inktex-pad: inserted, staying open" for line in pad.lines)
+                and pad_proc.poll() is None)
     after_commit = last_text()
     keys.type("q")
     probe.until(text_is(after_commit + "q"), "typing after the commit")
@@ -422,6 +444,31 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
         pad.until(lambda line: line.startswith("inktex-pad: status Ready"),
                   "candidates for the touch stroke", timeout=30)
         checks.true("a touch stroke is recognized", True)
+
+    # Opened for one formula (a second launch reaches the running pad):
+    # it closes after the insert, pinned or not.
+    once = subprocess.run([pad_bin, "--once"], env=dict(gtk_env, INKTEX_DEBUG="1"),
+                          timeout=10, capture_output=True, text=True)
+    checks.eq("inktex-pad --once reaches the open pad", once.returncode, 0)
+    pad.until(lambda line: line == "inktex-pad: once", "the pad told it is for one formula")
+    pad.forget()
+    keys.send(f"move {x + w // 3} {y + h // 3}")
+    keys.send("down")
+    for i in range(1, 11):
+        keys.send(f"move {x + w // 3 + i * w // 30} {y + h // 3 + i * h // 30}")
+    keys.send("up")
+    pad.until(lambda line: line.startswith("inktex-pad: status Ready"), "candidates again",
+              timeout=30)
+    before = last_text()
+    click("candidate0")
+    probe.until(lambda line: line.startswith("TEXT ")
+                and ast.literal_eval(line[5:]).startswith(before + "\\stub{"),
+                "the one formula in the entry")
+    pad.until(lambda line: line.startswith("inktex-pad: inserted"), "the insert shown")
+    inktest.wait_for(lambda: pad_proc.poll() is not None, what="the pad closing")
+    checks.true("opened for one formula, the pad closes after the insert",
+                any(line == "inktex-pad: inserted, closing" for line in pad.lines))
+    checks.true("closing keeps the pin", pad_state().get("pinned") is True)
 
     # No focused entry: the frontend holds the text for the entry used last
     # and commits it when it is focused again. A window without text input

@@ -45,3 +45,7 @@
   text-align: right;
   padding-left: 4px;
 }
+
+.inktex-pin:checked {
+  background-color: rgba(53, 132, 228, 0.35);
+}

@@ -173,6 +173,27 @@ def main():
     probe.until(text_is(after + "q"), "typing after the commit")
     checks.eq("the entry keeps the keyboard after a commit", last_text(), after + "q")
 
+    def pad_state():
+        try:
+            with open(os.path.join(os.environ["XDG_STATE_HOME"], "inktex", "pad.json")) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def count(name, text):
+        return len(log_lines(name, text))
+
+    # Not pinned: the pad fades out and closes after the insert.
+    inktest.wait_for(lambda: count("shell", "inktex-shell: hidden") >= 1,
+                     what="the pad closing after the insert")
+    checks.true("unpinned, the pad closes after an insert",
+                log_has("shell", "inktex-shell: inserted, closing"))
+    # The pin keeps it open for more, and is remembered.
+    checks.true("the pad opens again", session.show_pad(gtk_env))
+    session.click("pin")
+    inktest.wait_for(lambda: pad_state().get("pinned") is True, what="the pin remembered")
+    checks.true("the pin is remembered", pad_state().get("pinned") is True)
+
     # InkTeX taken out of the input sources, leaving a plain layout: the
     # engine no longer takes the formula, and the extension inserts it
     # through the shell. The shell sees the settings file change.
@@ -191,13 +212,38 @@ def main():
     checks.true("with another input source the pad inserts through the shell",
                 last_text().startswith(before + "\\stub{")
                 and log_has("shell", "inktex-shell: inserted"))
+    inktest.wait_for(lambda: log_has("shell", "inktex-shell: inserted, staying open"),
+                     what="the insert shown")
+    time.sleep(0.5)
+    checks.true("pinned, the pad stays open after an insert",
+                count("shell", "inktex-shell: hidden") == 1)
+
+    # Opened for one formula: it closes after the insert, pinned or not.
+    checks.true("inktex-pad --once opens the pad", session.show_pad(gtk_env, "--once"))
+    inktest.wait_for(lambda: log_has("ink", "inktex-pad: once"), what="the pad told about once")
+    session.draw_stroke()
+    session.candidates_ready(3)
+    before = last_text()
+    session.click("candidate0")
+    probe.until(lambda line: line.startswith("TEXT ")
+                and ast.literal_eval(line[5:]).startswith(before + "\\stub{"),
+                "the one formula inserted")
+    checks.true("opened for one formula, the pad closes after the insert",
+                count("shell", "inktex-shell: inserted, closing") == 2)
+    inktest.wait_for(lambda: count("shell", "inktex-shell: hidden") == 2,
+                     what="the pad closing after the one formula")
+    checks.true("closing keeps the pin", pad_state().get("pinned") is True)
 
     # Hiding the pad closes the ink service without asking for an answer:
     # the bus rejects none.
+    started = count("ink", "ready shell")
+    session.show_pad(gtk_env)
+    inktest.wait_for(lambda: count("ink", "ready shell") > started, what="the ink service")
+    closed = count("ink", "closed")
     hidden = subprocess.run(["dbus-send", "--session", "--print-reply",
                              "--dest=org.inktex.Shell", "/org/inktex/Shell1",
                              "org.inktex.Shell1.Hide"], capture_output=True, timeout=10)
-    inktest.wait_for(lambda: log_has("ink", "closed"), what="the ink service closing")
+    inktest.wait_for(lambda: count("ink", "closed") > closed, what="the ink service closing")
     time.sleep(0.2)
     checks.true("hiding the pad closes the ink service, and the bus rejects nothing",
                 hidden.returncode == 0 and not log_has("bus", "Rejected"))

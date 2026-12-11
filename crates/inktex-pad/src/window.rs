@@ -6,10 +6,14 @@
 //! the top) moves it and the corner at the bottom right resizes the
 //! canvas. Where it was left is remembered (`placement.rs`). An ordinary
 //! window is moved and resized by the desktop.
+//!
+//! Inserting a formula closes the pad, unless the pin keeps it open for
+//! more; either way the canvas glows green for a moment, so the user sees
+//! that it went in.
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
@@ -36,9 +40,28 @@ struct Pad {
     layer_shell: bool,
     /// Where the layer surface is, once mapped.
     placement: Option<Placement>,
+    /// When the last insert happened: the canvas glows, then fades.
+    inserted: Option<Instant>,
 }
 
 type Shared = Rc<RefCell<Pad>>;
+
+/// How long the glow after an insert lasts, and the pad's fade on closing.
+const GLOW: Duration = Duration::from_millis(500);
+const FADE: Duration = Duration::from_millis(250);
+
+thread_local! {
+    /// The open pad, for the application's actions.
+    static OPEN: RefCell<std::rc::Weak<RefCell<Pad>>> = const { RefCell::new(std::rc::Weak::new()) };
+}
+
+/// The pad was opened for one formula (`inktex-pad --once`).
+pub fn once() {
+    if let Some(pad) = OPEN.with(|o| o.borrow().upgrade()) {
+        let ink = pad.borrow().ink.clone();
+        ink::set_once(&ink);
+    }
+}
 
 pub fn build(app: &gtk::Application) {
     let layer_shell = gtk4_layer_shell::is_supported();
@@ -68,11 +91,21 @@ pub fn build(app: &gtk::Application) {
     let status = gtk::Label::builder().xalign(0.0).hexpand(true).build();
     let undo = tool_button("edit-undo-symbolic", "Undo");
     let clear = tool_button("edit-clear-all-symbolic", "Clear");
+    let pin = gtk::ToggleButton::builder()
+        .icon_name("view-pin-symbolic")
+        .tooltip_text("Keep the pad open after inserting")
+        .focus_on_click(false)
+        .can_focus(false)
+        .name("pin")
+        .active(crate::placement::pinned())
+        .build();
+    pin.connect_toggled(|b| crate::placement::set_pinned(b.is_active()));
     let close = tool_button("window-close-symbolic", "Close");
     let tools = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     tools.append(&status);
     tools.append(&undo);
     tools.append(&clear);
+    tools.append(&pin);
     tools.append(&close);
     let grip = handle("grip");
     let resize = handle("resize");
@@ -115,7 +148,9 @@ pub fn build(app: &gtk::Application) {
         status,
         layer_shell,
         placement: None,
+        inserted: None,
     }));
+    OPEN.with(|o| *o.borrow_mut() = Rc::downgrade(&pad));
     if layer_shell {
         drag_handle(&pad, &grip, Placement::moved);
         drag_handle(&pad, &resize, Placement::resized);
@@ -358,6 +393,14 @@ fn draw(pad: &Pad, cr: &gtk::cairo::Context, w: i32, h: i32) {
     cr.set_source_rgb(1.0, 1.0, 1.0);
     cr.rectangle(0.0, 0.0, f64::from(w), f64::from(h));
     let _ = cr.fill();
+    if let Some(t) = pad.inserted {
+        let left = 1.0 - t.elapsed().as_secs_f64() / GLOW.as_secs_f64();
+        if left > 0.0 {
+            cr.set_source_rgba(0.2, 0.7, 0.35, 0.22 * left);
+            cr.rectangle(0.0, 0.0, f64::from(w), f64::from(h));
+            let _ = cr.fill();
+        }
+    }
     cr.set_source_rgb(0.0, 0.0, 0.0);
     cr.set_line_width(3.0);
     cr.set_line_cap(gtk::cairo::LineCap::Round);
@@ -439,14 +482,55 @@ fn choose(pad: &Shared, index: usize) {
     let pad = pad.clone();
     glib::MainContext::default().spawn_local(async move {
         let ink = pad.borrow().ink.clone();
-        if let Some((text, Err(_))) = ink::choose(&ink, index).await {
-            let p = pad.borrow();
-            p.window.clipboard().set_text(&text);
-            p.status.set_text(&format!(
-                "Copied {text} to the clipboard: no input method took it"
-            ));
+        match ink::choose(&ink, index).await {
+            Some((text, Err(_))) => {
+                let p = pad.borrow();
+                p.window.clipboard().set_text(&text);
+                p.status.set_text(&format!(
+                    "Copied {text} to the clipboard: no input method took it"
+                ));
+            }
+            Some((_, Ok(()))) => inserted(&pad, ink::closes_after_insert(&ink)),
+            None => {}
         }
     });
+}
+
+/// After an insert: the canvas glows and fades back; the pad fades out
+/// and closes, unless pinned open.
+fn inserted(pad: &Shared, closes: bool) {
+    let (canvas, window) = {
+        let mut p = pad.borrow_mut();
+        p.inserted = Some(Instant::now());
+        p.status.set_text("Inserted");
+        (p.canvas.clone(), p.window.clone())
+    };
+    debug!(
+        "inserted, {}",
+        if closes { "closing" } else { "staying open" }
+    );
+    let start = Instant::now();
+    canvas.add_tick_callback(move |canvas, _| {
+        canvas.queue_draw();
+        if start.elapsed() < GLOW {
+            glib::ControlFlow::Continue
+        } else {
+            glib::ControlFlow::Break
+        }
+    });
+    if closes {
+        // Frames animate the fade; the close does not wait for them.
+        window.add_tick_callback(move |window, _| {
+            let done = start.elapsed().as_secs_f64() / FADE.as_secs_f64();
+            window.set_opacity((1.0 - done).max(0.0));
+            if done < 1.0 {
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
+        glib::timeout_add_local_once(FADE, move || window.close());
+    }
 }
 
 /// The descendant of `root` named `name`.
@@ -499,7 +583,7 @@ fn report_geometry(pad: &Shared) {
     };
     let mut widgets: Vec<(String, gtk::Widget)> =
         vec![("canvas".into(), p.canvas.clone().upcast())];
-    for name in ["grip", "resize"] {
+    for name in ["grip", "resize", "pin"] {
         if let Some(w) = find(window.upcast_ref(), name) {
             widgets.push((name.into(), w));
         }

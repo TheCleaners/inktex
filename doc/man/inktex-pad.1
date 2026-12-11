@@ -3,6 +3,7 @@
 inktex\-pad \- drawing pad for handwritten math input
 .SH SYNOPSIS
 .B inktex\-pad
+.RB [ \-\-once ]
 .RB [ \-\-window ]
 .br
 .B inktex\-pad \-\-shell
@@ -41,12 +42,20 @@ with its LaTeX underneath; parts with no Unicode form stay as LaTeX.
 What is inserted is the LaTeX.
 .PP
 Clicking a candidate hands it to the input method, which inserts it into
-the application that has the keyboard, and clears the canvas for the next
-formula
+the application that has the keyboard.
+The canvas glows green for a moment, and the pad fades out and closes.
+To write several formulas in a row, press the pin button: the pad then
+stays open and clears the canvas for the next formula
 .RB ( Undo
 brings the ink back).
+The pin is remembered until you press it again.
+Opened with
+.BR \-\-once ,
+the pad closes after one formula even when pinned.
 When no text field has the keyboard, the input method inserts it as soon
 as the last one used gets the keyboard back.
+.PP
+On GNOME the pad shows over full\-screen windows too.
 .PP
 On GNOME, when InkTeX is not the active input source, the pad inserts the
 candidate through GNOME Shell's own input method, as the on\-screen
@@ -101,6 +110,11 @@ window; it takes the keyboard when clicked, and the input method inserts
 the candidate once the application has it back.
 .SH OPTIONS
 .TP
+.B \-\-once
+Open the pad for one formula: it closes once the formula is inserted,
+even when pinned open.
+When the pad is already open, it is told so.
+.TP
 .B \-\-window
 Open the pad as a window, even where the GNOME Shell extension runs.
 .TP
@@ -128,7 +142,7 @@ Where the recording directory is.
 Where the settings file is.
 .TP
 .B XDG_STATE_HOME
-Where the pad's placement is remembered.
+Where the pad's placement and pin are remembered.
 .SH FILES
 .TP
 .I $XDG_DATA_HOME/inktex/recorded/
@@ -141,7 +155,7 @@ The settings (see
 .BR inktex\-settings (1)).
 .TP
 .I $XDG_STATE_HOME/inktex/pad.json
-Where the pad was left, and its canvas size
+Where the pad was left, its canvas size, and whether it is pinned open
 .RI ( ~/.local/state/inktex/pad.json
 by default).
 .TP

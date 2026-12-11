@@ -9,6 +9,11 @@
 // `inktex-pad` asks for the pad through org.inktex.Shell1.Show, so the same
 // command opens it on every desktop.
 //
+// Inserting a formula closes the pad, unless the pin keeps it open for
+// more (inktex-pad decides, and remembers the pin); either way the canvas
+// glows green for a moment. While shown, full-screen windows are composited
+// rather than sent straight to the display, so the pad shows over them.
+//
 // The grip along the top moves the pad and the corner at the bottom right
 // resizes its canvas; `inktex-pad --shell` applies the rules (staying on
 // the monitor, size limits) and remembers where the pad was left.
@@ -56,6 +61,10 @@ const DEBUG = GLib.getenv('INKTEX_DEBUG') !== null;
 
 const BUTTONS = Clutter.ModifierType.BUTTON1_MASK | Clutter.ModifierType.BUTTON2_MASK |
     Clutter.ModifierType.BUTTON3_MASK;
+
+// The glow after an insert, and the pad's fade on closing, in ms.
+const GLOW_MS = 500;
+const FADE_MS = 250;
 
 function debug(message) {
     if (DEBUG)
@@ -145,6 +154,18 @@ class Pad {
         tools.add_child(this._status);
         tools.add_child(this._tool('edit-undo-symbolic', () => callInk('Undo').catch(e => this._failed(e))));
         tools.add_child(this._tool('edit-clear-all-symbolic', () => callInk('Clear').catch(e => this._failed(e))));
+        this._pin = new St.Button({
+            name: 'pin',
+            style_class: 'button inktex-pin',
+            can_focus: false,
+            toggle_mode: true,
+            child: new St.Icon({icon_name: 'view-pin-symbolic', icon_size: 16}),
+        });
+        this._pin.connect('clicked', () => {
+            callInk('SetPinned', new GLib.Variant('(b)', [this._pin.checked]))
+                .catch(e => this._failed(e));
+        });
+        tools.add_child(this._pin);
         tools.add_child(this._tool('window-close-symbolic', () => this.hide()));
         tools.add_child(this._resize);
 
@@ -172,6 +193,10 @@ class Pad {
     }
 
     show() {
+        // Opened again while fading out: it stays.
+        this._fade = null;
+        this.actor.remove_all_transitions();
+        this.actor.opacity = 255;
         if (this.actor.visible) {
             debug('already shown');
             return;
@@ -180,7 +205,15 @@ class Pad {
             INK_PATH, null, Gio.DBusSignalFlags.NONE,
             (_c, _s, _p, _i, _n, params) => this._update(params.deepUnpack()));
         this.actor.show();
+        // Full-screen windows go straight to the display, above the shell,
+        // unless composited.
+        global.compositor.disable_unredirect();
         this._place();
+        callInk('GetPinned', null, '(b)')
+            .then(reply => {
+                [this._pin.checked] = reply.deepUnpack();
+            })
+            .catch(e => debug(`no pin: ${e.message}`));
         callInk('GetState', null, '(ssasaa(dd))')
             .then(state => this._update(state.deepUnpack()))
             .catch(e => this._failed(e));
@@ -191,7 +224,10 @@ class Pad {
         if (!this.actor.visible)
             return;
         this._endDrag();
+        this._fade = null;
+        this.actor.remove_all_transitions();
         this.actor.hide();
+        global.compositor.enable_unredirect();
         if (this._signal) {
             Gio.DBus.session.signal_unsubscribe(this._signal);
             this._signal = 0;
@@ -322,7 +358,7 @@ class Pad {
     _reportGeometry() {
         if (!this.actor.visible)
             return GLib.SOURCE_REMOVE;
-        const actors = [['canvas', this._canvas], ['grip', this._grip],
+        const actors = [['canvas', this._canvas], ['grip', this._grip], ['pin', this._pin],
             ['resize', this._resize], ...this._candidates.get_children().map(b => [b.name, b])];
         for (const [name, actor] of actors) {
             const [x, y] = actor.get_transformed_position();
@@ -384,14 +420,19 @@ class Pad {
 
     async _choose(index) {
         try {
-            const reply = await callInk('Choose', new GLib.Variant('(u)', [index]), '(sb)');
-            const [text, committed] = reply.deepUnpack();
-            if (!text || committed)
+            const reply = await callInk('Pick', new GLib.Variant('(u)', [index]), '(sbb)');
+            const [text, committed, closes] = reply.deepUnpack();
+            if (!text)
                 return;
+            if (committed) {
+                this._inserted(closes);
+                return;
+            }
             // Not taken by the engine: insert it through the shell.
             if (Main.inputMethod.currentFocus) {
                 Main.inputMethod.commit(text);
                 debug(`inserted ${text} through the shell`);
+                this._inserted(closes);
                 return;
             }
             St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
@@ -399,6 +440,39 @@ class Pad {
         } catch (e) {
             this._failed(e);
         }
+    }
+
+    /** The canvas glows and fades back; the pad fades out unless pinned. */
+    _inserted(closes) {
+        this._glow = GLib.get_monotonic_time();
+        this._status.text = 'Inserted';
+        debug(`inserted, ${closes ? 'closing' : 'staying open'}`);
+        const glow = () => {
+            this._canvas.queue_repaint();
+            return this._glowLeft() > 0 ? GLib.SOURCE_CONTINUE : GLib.SOURCE_REMOVE;
+        };
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, glow);
+        if (closes) {
+            // Only this fade, if not cancelled, hides the pad.
+            const fade = {};
+            this._fade = fade;
+            this.actor.ease({
+                opacity: 0,
+                duration: FADE_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onStopped: finished => {
+                    if (finished && this._fade === fade)
+                        this.hide();
+                },
+            });
+        }
+    }
+
+    /** How much of the glow is left, from 1 to 0. */
+    _glowLeft() {
+        if (!this._glow)
+            return 0;
+        return Math.max(0, 1 - (GLib.get_monotonic_time() - this._glow) / 1000 / GLOW_MS);
     }
 
     _failed(error) {
@@ -490,6 +564,12 @@ class Pad {
         cr.setSourceRGB(1, 1, 1);
         cr.rectangle(0, 0, width, height);
         cr.fill();
+        const glow = this._glowLeft();
+        if (glow > 0) {
+            cr.setSourceRGBA(0.2, 0.7, 0.35, 0.22 * glow);
+            cr.rectangle(0, 0, width, height);
+            cr.fill();
+        }
         cr.setSourceRGB(0, 0, 0);
         cr.setLineWidth(3);
         cr.setLineCap(1); // round
