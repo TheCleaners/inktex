@@ -24,7 +24,7 @@ command line and over D-Bus, on the CPU. The drawing pad (`inktex-pad`)
 works with fcitx5 and with IBus, and never takes the keyboard from the
 application: on GNOME a Shell extension draws it, on KDE Plasma and
 wlroots compositors it is a layer surface. Tested headless under GNOME
-Shell, KWin and sway (see the
+Shell (with a GTK entry, Firefox and Chromium), KWin and sway (see the
 [milestones](doc/design/README.md#milestones)).
 
 ## Building

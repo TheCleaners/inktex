@@ -294,6 +294,15 @@ if(BUILD_TESTING)
                        $<TARGET_FILE:inktex-recognizer>)
       set_tests_properties(gnome_shell PROPERTIES
                            LABELS integration TIMEOUT 180 SKIP_RETURN_CODE 77)
+      # The same in real applications; each skips when not installed.
+      foreach(_browser firefox chromium)
+        add_test(NAME gnome_${_browser}
+                 COMMAND "${Python3_EXECUTABLE}" "${_it}/gnome_apps_test.py" ${_browser}
+                         $<TARGET_FILE:inktex-ibus> $<TARGET_FILE:inktex-pad>
+                         $<TARGET_FILE:inktex-recognizer>)
+        set_tests_properties(gnome_${_browser} PROPERTIES
+                             LABELS integration TIMEOUT 240 SKIP_RETURN_CODE 77)
+      endforeach()
     endif()
     if(_fcitx5)
       # With the pad: drawing, candidates and committing through fcitx5.

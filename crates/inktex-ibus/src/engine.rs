@@ -186,6 +186,12 @@ impl Engine {
             return Ok(false);
         };
         let r = self.tex.process_key(key, mods);
+        crate::debug(format_args!(
+            "key {key:?} handled {} commit {:?} preedit {:?}",
+            r.handled,
+            r.commit,
+            self.tex.preedit()
+        ));
         self.sync(&emitter, &r.commit).await?;
         Ok(r.handled)
     }
@@ -251,6 +257,7 @@ impl Engine {
     }
 
     async fn reset(&mut self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> fdo::Result<()> {
+        crate::debug(format_args!("reset, preedit {:?}", self.tex.preedit()));
         Ok(self.abandon(&e).await?)
     }
 

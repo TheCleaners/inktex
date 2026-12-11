@@ -45,6 +45,7 @@ doc/man/                manual pages (roff), installed by CMake
 doc/formal/             TLA+ models of concurrent protocols (TLC)
 tests/containers/       Containerfiles for building and testing on other distributions
 tests/integration/      integration tests (Python + gi) and their helpers
+                        (gnomesession.py: the headless GNOME Shell setup)
   protocols/            Wayland protocol files the helpers need
 tests/data/ink/         labelled ink fixtures (ink file format)
 tests/capi/             the C ABI used from plain C
