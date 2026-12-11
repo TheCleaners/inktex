@@ -229,7 +229,19 @@ class Pad {
         const [, x, y] = this._canvas.transform_stage_point(sx, sy);
         const time = event.get_time();
         this._t0 ??= time;
-        return [x, y, time - this._t0, NO_PRESSURE];
+        return [x, y, time - this._t0, this._pressure(event)];
+    }
+
+    /** A pen's pressure (0 to 1); a mouse or a finger reports none. */
+    _pressure(event) {
+        if (!event.get_device_tool())
+            return NO_PRESSURE;
+        // Indexed by Clutter.InputAxis; some bindings add the count.
+        let axes = event.get_axes();
+        if (Array.isArray(axes) && Array.isArray(axes[0]))
+            axes = axes[0];
+        const pressure = Array.isArray(axes) ? axes[Clutter.InputAxis.PRESSURE] : undefined;
+        return Number.isFinite(pressure) ? pressure : NO_PRESSURE;
     }
 
     _begin(event) {

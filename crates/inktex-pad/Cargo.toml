@@ -13,6 +13,8 @@ zbus.workspace = true
 gtk4.workspace = true
 gtk4-layer-shell.workspace = true
 futures-core = "0.3"
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

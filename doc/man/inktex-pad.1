@@ -44,6 +44,20 @@ as the last one used gets the keyboard back.
 When no input method is there to take it (InkTeX is not the active input
 method, or the framework does not support the pad yet), the candidate is
 copied to the clipboard instead, and the pad says so.
+.SS Recording
+While the directory
+.I $XDG_DATA_HOME/inktex/recorded/
+exists, every candidate you pick is saved there with the strokes it was
+recognized from, as an ink file
+.RI ( time .json,
+the format
+.BR inktex\-recognizer (1)
+reads), labelled with the candidate.
+Create the directory to start recording and remove it to stop; nothing is
+recorded otherwise.
+The label is what you picked, which may not be what you wrote: check
+recordings before using them to measure recognition, for example with
+.BR "inktex\-recognizer recognize" .
 .SS Keyboard focus
 The pad never takes the keyboard where the desktop allows it, so the
 application keeps the cursor while you draw:
@@ -82,9 +96,17 @@ Print a usage summary and exit.
 .SH ENVIRONMENT
 .TP
 .B INKTEX_DEBUG
-When set, print what the pad does (strokes, recognition, commits) to
-standard output.
+When set, print what the pad does (strokes, recognition, commits,
+recordings) to standard output.
+.TP
+.B XDG_DATA_HOME
+Where the recording directory is.
 .SH FILES
+.TP
+.I $XDG_DATA_HOME/inktex/recorded/
+Recorded formulas, while the directory exists
+.RI ( ~/.local/share/inktex/recorded/
+by default).
 .TP
 .I /usr/share/gnome\-shell/extensions/inktex@thecleaners.github.io/
 The GNOME Shell extension.

@@ -114,7 +114,9 @@ fn pump(ink: &SharedInk) {
 /// Takes candidate `index` and commits it through the frontend. Returns
 /// the text, and why the frontend did not take it, if it did not.
 pub async fn choose(ink: &SharedInk, index: usize) -> Option<(String, Result<(), String>)> {
+    let strokes = crate::record::strokes(ink.borrow().session.document());
     let text = ink.borrow_mut().session.take(index)?;
+    crate::record::save(&text, strokes);
     changed(ink);
     let sent = match connection(ink).await {
         Ok(conn) => dbus::commit(&conn, &text).await,

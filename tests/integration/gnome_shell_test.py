@@ -15,7 +15,8 @@
 6. The pad: `inktex-pad` asks the extension to show it; a stroke drawn with
    the pointer goes to `inktex-pad --shell` (D-Bus activated), the stub
    recognizer answers, and clicking the candidate commits it through the
-   IBus engine into the entry, which keeps the keyboard throughout.
+   IBus engine into the entry, which keeps the keyboard throughout. With
+   recording on, the formula is saved as an ink file the recognizer reads.
 
 Skips (exit 77) without gnome-shell, ibus-daemon, dbus-daemon or the GTK4
 GI bindings.
@@ -289,7 +290,10 @@ def main():
     checks.true("the drawn stroke is recognized",
                 "\\\\stub{" in log_lines("shell", "inktex-shell: status ready")[-1])
 
-    # Clicking the candidate commits it through the IBus engine.
+    # Clicking the candidate commits it through the IBus engine. Recording
+    # is on (its directory exists): the formula is saved as an ink file.
+    recorded = os.path.join(os.environ["XDG_DATA_HOME"], "inktex", "recorded")
+    os.makedirs(recorded)
     bx, by, bw, bh = geometry("candidate0")
     before = last_text()
     keys.move(bx + bw // 2, by + bh // 2)
@@ -302,6 +306,15 @@ def main():
     checks.true("clicking a candidate commits it", last_text().startswith(committed))
     inktest.wait_for(lambda: log_has("ink", "via frontend"), what="the commit report")
     checks.true("the commit went through the IBus engine", log_has("ink", "via frontend"))
+    # The recording is an ink file the recognizer reads, labelled with the
+    # chosen candidate; the stub recognizes the same strokes the same way.
+    files = inktest.wait_for(lambda: os.listdir(recorded), what="the recorded formula")
+    check = subprocess.run([recognizer, "recognize", "--backend", "stub",
+                            os.path.join(recorded, files[0])],
+                           capture_output=True, text=True, timeout=30)
+    checks.true("the chosen formula is recorded with its strokes as the label",
+                check.returncode == 0 and check.stdout.rstrip().endswith("\tok")
+                and "\\stub{" in check.stdout)
     after = last_text()
     keys.type("q")
     probe.until(text_is(after + "q"), "typing after the commit")

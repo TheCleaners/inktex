@@ -62,7 +62,9 @@ prefix as fcitx5, usually `/usr`), restart fcitx5, and add InkTeX in
 To try the drawing pad with InkTeX active in fcitx5 or IBus,
 and a model fetched as below, run `inktex-pad` (or `cargo run -p inktex-pad`)
 from a text field, draw, and click a candidate. Bind it to a shortcut to
-open it from anywhere. On GNOME, install InkTeX (GNOME lists only
+open it from anywhere. To collect your handwriting as test data, create
+`~/.local/share/inktex/recorded/`: the pad saves each formula you pick
+there (see `inktex-pad(1)`). On GNOME, install InkTeX (GNOME lists only
 installed IBus engines), add InkTeX under Settings, Keyboard, Input
 Sources, enable the extension with
 `gnome-extensions enable inktex@thecleaners.github.io`, and log in again.

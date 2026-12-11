@@ -22,6 +22,7 @@ macro_rules! debug {
 
 mod dbus;
 mod ink;
+mod record;
 mod shell;
 mod window;
 
