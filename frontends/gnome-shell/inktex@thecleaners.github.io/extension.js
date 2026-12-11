@@ -23,6 +23,10 @@
 // method, as the on-screen keyboard does, so the pad works whatever the
 // input source; with no text field to take it, it goes to the clipboard.
 //
+// A pen's eraser end, or a side button held (a mouse's right or middle
+// button), draws an eraser path: inktex-pad erases what it touches, or,
+// if the settings say side buttons do not erase, takes it as ink.
+//
 // While the pad has ink, its undo shortcut (a setting, Ctrl+Z by default)
 // undoes the last stroke: the extension holds the key only then, so with
 // an empty pad the application gets it.
@@ -71,6 +75,21 @@ const BUTTONS = Clutter.ModifierType.BUTTON1_MASK | Clutter.ModifierType.BUTTON2
 // The glow after an insert, and the pad's fade on closing, in ms.
 const GLOW_MS = 500;
 const FADE_MS = 250;
+
+// inktex-core's erase::ERASER_RADIUS: how close an eraser path takes ink.
+const ERASER_RADIUS = 8;
+
+function polyline(cr, points) {
+    if (points.length === 0)
+        return;
+    const [x0, y0] = points[0];
+    cr.moveTo(x0, y0);
+    if (points.length === 1)
+        cr.lineTo(x0 + 0.1, y0);
+    for (const [x, y] of points.slice(1))
+        cr.lineTo(x, y);
+    cr.stroke();
+}
 
 function debug(message) {
     if (DEBUG)
@@ -149,6 +168,7 @@ class Pad {
         this._canvas.connect('button-release-event', (_a, e) => this._release(e));
         this._canvas.connect('touch-event', (_a, e) => this._touch(e));
         this._undoAction = 0;
+        this._eraser = null;
         this._acceleratorId = global.display.connect('accelerator-activated',
             (_d, action) => {
                 if (action && action === this._undoAction) {
@@ -207,29 +227,24 @@ class Pad {
         this.actor.destroy();
     }
 
-    /** Holds the undo shortcut while the pad has ink, and only then. */
+    /**
+     * Holds the undo shortcut while inktex-pad says to (UndoKey: while the
+     * pad has ink or has just erased it), and only then.
+     */
     _syncUndoKey() {
-        const wanted = this.actor.visible && this._strokes?.length > 0;
-        if (wanted && !this._undoAction && !this._grabbing) {
-            this._grabbing = true;
-            callInk('GetUndoShortcut', null, '(s)')
-                .then(reply => {
-                    const [accelerator] = reply.deepUnpack();
-                    if (accelerator && this.actor.visible && this._strokes?.length > 0)
-                        this._grabUndoKey(accelerator);
-                })
-                .catch(e => debug(`no undo shortcut: ${e.message}`))
-                .finally(() => {
-                    this._grabbing = false;
-                    this._syncUndoKey();
-                });
-        } else if (!wanted && this._undoAction) {
+        const wanted = this.actor.visible ? this._undoKey ?? '' : '';
+        if (wanted === (this._heldKey ?? ''))
+            return;
+        if (this._undoAction) {
             const name = Meta.external_binding_name_for_action(this._undoAction);
             global.display.ungrab_accelerator(this._undoAction);
             Main.wm.allowKeybinding(name, Shell.ActionMode.NONE);
             this._undoAction = 0;
             debug('undo shortcut released');
         }
+        this._heldKey = '';
+        if (wanted)
+            this._grabUndoKey(wanted);
     }
 
     _grabUndoKey(accelerator) {
@@ -241,6 +256,7 @@ class Pad {
         Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action),
             Shell.ActionMode.ALL);
         this._undoAction = action;
+        this._heldKey = accelerator;
         debug(`undo shortcut ${accelerator} held`);
     }
 
@@ -256,11 +272,28 @@ class Pad {
         this._signal = Gio.DBus.session.signal_subscribe(INK_NAME, INK_IFACE, 'Changed',
             INK_PATH, null, Gio.DBusSignalFlags.NONE,
             (_c, _s, _p, _i, _n, params) => this._update(params.deepUnpack()));
+        this._undoSignal = Gio.DBus.session.signal_subscribe(INK_NAME, INK_IFACE, 'UndoKey',
+            INK_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _s, _p, _i, _n, params) => {
+                [this._undoKey] = params.deepUnpack();
+                this._syncUndoKey();
+            });
         this.actor.show();
         // Full-screen windows go straight to the display, above the shell,
         // unless composited.
         global.compositor.disable_unredirect();
         this._place();
+        callInk('GetButtonErases', null, '(b)')
+            .then(reply => {
+                [this._buttonErases] = reply.deepUnpack();
+            })
+            .catch(e => debug(`no eraser setting: ${e.message}`));
+        callInk('GetUndoKey', null, '(s)')
+            .then(reply => {
+                [this._undoKey] = reply.deepUnpack();
+                this._syncUndoKey();
+            })
+            .catch(e => debug(`no undo shortcut: ${e.message}`));
         callInk('GetPinned', null, '(b)')
             .then(reply => {
                 [this._pin.checked] = reply.deepUnpack();
@@ -284,6 +317,8 @@ class Pad {
         if (this._signal) {
             Gio.DBus.session.signal_unsubscribe(this._signal);
             this._signal = 0;
+            Gio.DBus.session.signal_unsubscribe(this._undoSignal);
+            this._undoSignal = 0;
         }
         // The ink goes with the pad: the next one starts empty. With no
         // callback, the call asks for no answer.
@@ -423,7 +458,6 @@ class Pad {
 
     _update([status, message, candidates, strokes]) {
         this._strokes = strokes;
-        this._syncUndoKey();
         this._canvas.queue_repaint();
         this._status.text = status === 'failed'
             ? `Not recognized: ${message}` : STATUS_TEXT[status] ?? status;
@@ -573,7 +607,13 @@ class Pad {
     _finish() {
         const stroke = this._current;
         this._current = null;
-        if (stroke) {
+        const eraser = this._eraser;
+        this._eraser = null;
+        if (stroke && typeof eraser === 'boolean') {
+            debug(`eraser stroke ${stroke.length} points`);
+            callInk('EraseStroke', new GLib.Variant('(a(dddd)b)', [stroke, eraser]))
+                .catch(e => this._failed(e));
+        } else if (stroke) {
             debug(`stroke ${stroke.length} points`);
             callInk('AddStroke', new GLib.Variant('(a(dddd))', [stroke]))
                 .catch(e => this._failed(e));
@@ -582,7 +622,28 @@ class Pad {
     }
 
     _press(event) {
-        return event.get_button() === Clutter.BUTTON_PRIMARY ? this._begin(event) : Clutter.EVENT_PROPAGATE;
+        const eraser = this._erases(event);
+        if (event.get_button() !== Clutter.BUTTON_PRIMARY && eraser === null)
+            return Clutter.EVENT_PROPAGATE;
+        this._eraser = eraser;
+        return this._begin(event);
+    }
+
+    /**
+     * Whether a press starts an eraser path: true for a pen's eraser end,
+     * false for a side button (a pen's held as it touches, or a mouse's
+     * right or middle button), null for ink.
+     */
+    _erases(event) {
+        const tool = event.get_device_tool();
+        if (tool && tool.get_tool_type() === Clutter.InputDeviceToolType.ERASER)
+            return true;
+        const held = Clutter.ModifierType.BUTTON2_MASK | Clutter.ModifierType.BUTTON3_MASK;
+        const button = event.get_button();
+        if (button === Clutter.BUTTON_MIDDLE || button === Clutter.BUTTON_SECONDARY ||
+            event.get_state() & held)
+            return false;
+        return null;
     }
 
     _motion(event) {
@@ -598,6 +659,7 @@ class Pad {
     _touch(event) {
         switch (event.type()) {
         case Clutter.EventType.TOUCH_BEGIN:
+            this._eraser = null;
             return this._begin(event);
         case Clutter.EventType.TOUCH_UPDATE:
             return this._extend(event);
@@ -628,17 +690,15 @@ class Pad {
         cr.setLineWidth(3);
         cr.setLineCap(1); // round
         cr.setLineJoin(1); // round
-        const strokes = this._current ? [...this._strokes, this._current] : this._strokes;
-        for (const points of strokes) {
-            if (points.length === 0)
-                continue;
-            const [x0, y0] = points[0];
-            cr.moveTo(x0, y0);
-            if (points.length === 1)
-                cr.lineTo(x0 + 0.1, y0);
-            for (const [x, y] of points.slice(1))
-                cr.lineTo(x, y);
-            cr.stroke();
+        for (const points of this._strokes)
+            polyline(cr, points);
+        if (this._current) {
+            if (this._eraser === true || (this._eraser === false && this._buttonErases)) {
+                // An eraser's path: wide, faint red.
+                cr.setSourceRGBA(0.85, 0.25, 0.25, 0.35);
+                cr.setLineWidth(2 * ERASER_RADIUS);
+            }
+            polyline(cr, this._current);
         }
         cr.$dispose();
     }

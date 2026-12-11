@@ -54,6 +54,16 @@ Press the button, then the new shortcut; Escape keeps the old one.
 A key that types needs Control, Alt or Super with it.
 The button beside it sets no shortcut.
 .TP
+.B Scribble to erase
+Scribbling back and forth over ink erases it.
+Off, a scribble is ink like any other stroke.
+.TP
+.B Side buttons erase
+Drawing with a pen's side button held, or with the right or middle mouse
+button, erases every stroke the path touches.
+Off, those draw ink.
+A pen's eraser end erases either way.
+.TP
 .B Save formulas for testing
 Each candidate you pick on the pad is saved with the ink it was
 recognized from (see
@@ -80,6 +90,8 @@ gpu = true            # use the GPU when ONNX Runtime can
 [pad]
 record = false        # save picked formulas with their ink
 undo_shortcut = "<Control>z"  # "": none
+scribble_erases = true  # scribbling over ink erases it
+button_erases = true    # side buttons (right, middle) erase
 .EE
 .RE
 .PP

@@ -25,6 +25,7 @@ DISPLAY = "wayland-inktex"
 # GNOME's host for extensions' preferences windows (D-Bus activated).
 PREFS_HOST = "/usr/share/gnome-shell/org.gnome.Shell.Extensions"
 BTN_LEFT = 0x110
+BTN_RIGHT = 0x111
 
 # The "user" session without the overview: at startup it would take the
 # keyboard from the first window.
@@ -105,6 +106,10 @@ class RemoteDesktop:
 
     def button(self, pressed):
         self._notify("NotifyPointerButton", "(ib)", BTN_LEFT, pressed)
+        time.sleep(0.02)
+
+    def right_button(self, pressed):
+        self._notify("NotifyPointerButton", "(ib)", BTN_RIGHT, pressed)
         time.sleep(0.02)
 
     def close(self):
@@ -299,6 +304,32 @@ class Session:
         keys.button(False)
         inktest.wait_for(lambda: len(self.log_lines("shell", "inktex-shell: stroke ")) > drawn,
                          what="the stroke")
+
+    def scribble_over_stroke(self):
+        """Scribbles back and forth over the stroke `draw_stroke` draws."""
+        x, y, w, h = self.geometry("canvas")
+        keys = self.keys
+        left, right = x + w // 4 - 10, x + 3 * w // 4 + 10
+        top, bottom = y + h // 4, y + 3 * h // 4
+        keys.move(left, top)
+        keys.button(True)
+        # Paced, so that every turn arrives as a motion of its own.
+        for i in range(1, 11):
+            for j in (1, 2):
+                a, b = (left, right) if i % 2 else (right, left)
+                keys.move(a + (b - a) * j // 2, top + (2 * i + j - 2) * (bottom - top) // 20)
+                time.sleep(0.03)
+        keys.button(False)
+
+    def erase_across_stroke(self):
+        """Drags the right button across the stroke `draw_stroke` draws."""
+        x, y, w, h = self.geometry("canvas")
+        keys = self.keys
+        keys.move(x + w // 2 + 40, y + h // 4)
+        keys.right_button(True)
+        for i in range(1, 11):
+            keys.move(x + w // 2 + 40 - i * 8, y + h // 4 + i * h // 20)
+        keys.right_button(False)
 
     def candidates_ready(self, count):
         """Waits until candidates have been shown `count` times, and laid

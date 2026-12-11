@@ -97,11 +97,19 @@ async fn run() -> Result<(), String> {
             let Some(ink) = weak.upgrade() else { return };
             let state = ink::state(&ink);
             debug!("status {} candidates {:?}", state.0, state.2);
+            let undo_key = ink::undo_key(&ink).unwrap_or_default();
             let conn = conn.clone();
             glib::MainContext::default().spawn_local(async move {
                 let sent = conn
                     .emit_signal(None::<()>, OBJECT_PATH, INTERFACE, "Changed", &state)
                     .await;
+                let sent = match sent {
+                    Ok(()) => {
+                        conn.emit_signal(None::<()>, OBJECT_PATH, INTERFACE, "UndoKey", &undo_key)
+                            .await
+                    }
+                    e => e,
+                };
                 if let Err(e) = sent {
                     debug!("cannot send Changed: {e}");
                 }
@@ -134,6 +142,17 @@ enum Flow {
 }
 
 type StrokePoints = Vec<(f64, f64, f64, f64)>;
+
+fn to_points(points: StrokePoints) -> Vec<Point> {
+    points
+        .into_iter()
+        .map(|(x, y, t, pressure)| {
+            let mut p = Point::new(x, y, t);
+            p.pressure = pressure;
+            p
+        })
+        .collect()
+}
 /// `Adjust`'s arguments: "move" or "resize", the placement the drag
 /// started from, the drag so far, the area and the chrome.
 type Adjust = (
@@ -172,15 +191,14 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
     let answered = match member.as_str() {
         "AddStroke" => match body.deserialize::<StrokePoints>() {
             Ok(points) => {
-                let points = points
-                    .into_iter()
-                    .map(|(x, y, t, pressure)| {
-                        let mut p = Point::new(x, y, t);
-                        p.pressure = pressure;
-                        p
-                    })
-                    .collect();
-                ink::add_stroke(ink, points);
+                ink::add_stroke(ink, to_points(points));
+                reply(conn, &header, &()).await
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
+        "EraseStroke" => match body.deserialize::<(StrokePoints, bool)>() {
+            Ok((points, eraser_end)) => {
+                ink::eraser_stroke(ink, to_points(points), eraser_end);
                 reply(conn, &header, &()).await
             }
             Err(e) => invalid(conn, &header, e).await,
@@ -284,7 +302,8 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
             ink::set_once(ink);
             reply(conn, &header, &()).await
         }
-        "GetUndoShortcut" => reply(conn, &header, &crate::settings().pad.undo_shortcut).await,
+        "GetButtonErases" => reply(conn, &header, &crate::settings().pad.button_erases).await,
+        "GetUndoKey" => reply(conn, &header, &ink::undo_key(ink).unwrap_or_default()).await,
         "GetPinned" => reply(conn, &header, &crate::placement::pinned()).await,
         "SetPinned" => match body.deserialize::<bool>() {
             Ok(pinned) => {

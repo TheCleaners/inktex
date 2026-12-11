@@ -460,6 +460,54 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
                 last_text() != before
                 and sum(line == "inktex-pad: undo by shortcut" for line in pad.lines) == 1)
 
+    # Scribbling over ink erases it, and the shortcut stays claimed so Ctrl+Z
+    # brings it back; a right-button path erases what it crosses.
+    def stroke_across():
+        keys.send(f"move {x + w // 4} {y + h // 4}")
+        keys.send("down")
+        for i in range(1, 11):
+            keys.send(f"move {x + w // 4 + i * w // 20} {y + h // 4 + i * h // 40}")
+        keys.send("up")
+        pad.until(lambda line: line.startswith("inktex-pad: stroke "), "the stroke")
+
+    pad.forget()
+    stroke_across()
+    keys.send(f"move {x + w // 4 - 10} {y + h // 4}")
+    keys.send("down")
+    # Paced, with a point midway, so that GTK does not merge the turns.
+    left, right = x + w // 4 - 10, x + 3 * w // 4 + 10
+    for i in range(1, 11):
+        a, b = (left, right) if i % 2 else (right, left)
+        for j in (1, 2):
+            keys.send(f"move {a + (b - a) * j // 2} {y + h // 4 + (2 * i + j - 2) * h // 80}")
+            time.sleep(0.03)
+    keys.send("up")
+    pad.until(lambda line: line.startswith("inktex-pad: scribble erased"), "the scribble")
+    checks.true("scribbling over a stroke erases it",
+                "inktex-pad: scribble erased 1" in pad.lines)
+    probe.settle()
+    before = last_text()
+    keys.send("ctrl z")
+    pad.until(lambda line: line == "inktex-pad: undo by shortcut", "the erasure undone")
+    probe.settle()
+    checks.eq("after an erasure empties the pad, Ctrl+Z undoes it, not the application's text",
+              last_text(), before)
+    pad.forget()
+    keys.send(f"move {x + w // 2 + 20} {y + h // 4 - 10}")
+    keys.send("right-down")
+    for i in range(1, 11):
+        keys.send(f"move {x + w // 2 + 20 - i * 4} {y + h // 4 - 10 + i * h // 30}")
+    keys.send("right-up")
+    pad.until(lambda line: line.startswith("inktex-pad: erased"), "the eraser path")
+    # It found the stroke the undo brought back.
+    checks.true("a right-button path erases the stroke it crosses",
+                "inktex-pad: eraser stroke (button)" in pad.lines
+                and "inktex-pad: erased 1" in pad.lines)
+    keys.send("ctrl z")
+    pad.until(lambda line: line == "inktex-pad: undo by shortcut", "the second erasure undone")
+    keys.send("ctrl z")
+    pad.until(lambda line: line == "inktex-pad: claimed []", "the shortcut released")
+
     if keys.has_touch:
         # A finger draws too.
         pad.forget()

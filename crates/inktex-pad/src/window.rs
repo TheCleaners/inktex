@@ -42,6 +42,11 @@ struct Pad {
     placement: Option<Placement>,
     /// When the last insert happened: the canvas glows, then fades.
     inserted: Option<Instant>,
+    /// The stroke being drawn erases: drawn with an eraser end (true) or a
+    /// side button (false).
+    erasing: Option<bool>,
+    /// It erases, so it is drawn as an eraser, not as ink.
+    looks_erasing: bool,
 }
 
 type Shared = Rc<RefCell<Pad>>;
@@ -149,6 +154,8 @@ pub fn build(app: &gtk::Application) {
         layer_shell,
         placement: None,
         inserted: None,
+        erasing: None,
+        looks_erasing: false,
     }));
     OPEN.with(|o| *o.borrow_mut() = Rc::downgrade(&pad));
     if layer_shell {
@@ -171,6 +178,15 @@ pub fn build(app: &gtk::Application) {
             p.start = (x, y);
             let t0 = *p.t0.get_or_insert(g.current_event_time());
             p.current = vec![point(g, t0, x, y)];
+            p.erasing = eraser(g);
+            p.looks_erasing = p.erasing == Some(true)
+                || (p.erasing.is_some() && crate::settings().pad.button_erases);
+            if let Some(end) = p.erasing {
+                debug!(
+                    "eraser stroke ({})",
+                    if end { "eraser end" } else { "button" }
+                );
+            }
             ink::pen_down(&p.ink);
             p.canvas.queue_draw();
         });
@@ -188,11 +204,19 @@ pub fn build(app: &gtk::Application) {
     {
         let pad = pad.clone();
         drag.connect_drag_end(move |_, _, _| {
-            let (ink, stroke) = {
+            let (ink, stroke, erasing) = {
                 let mut p = pad.borrow_mut();
-                (p.ink.clone(), std::mem::take(&mut p.current))
+                p.looks_erasing = false;
+                (
+                    p.ink.clone(),
+                    std::mem::take(&mut p.current),
+                    p.erasing.take(),
+                )
             };
-            ink::add_stroke(&ink, stroke);
+            match erasing {
+                Some(eraser_end) => ink::eraser_stroke(&ink, stroke, eraser_end),
+                None => ink::add_stroke(&ink, stroke),
+            }
         });
     }
     canvas.add_controller(drag);
@@ -412,18 +436,44 @@ fn draw(pad: &Pad, cr: &gtk::cairo::Context, w: i32, h: i32) {
     cr.set_line_join(gtk::cairo::LineJoin::Round);
     let ink = pad.ink.borrow();
     let strokes = ink.session.document().strokes().values().map(|s| &s.points);
-    for points in strokes.chain(std::iter::once(&pad.current)) {
-        let mut it = points.iter();
-        let Some(first) = it.next() else { continue };
-        cr.move_to(first.x, first.y);
-        if points.len() == 1 {
-            cr.line_to(first.x + 0.1, first.y);
-        }
-        for p in it {
-            cr.line_to(p.x, p.y);
-        }
-        let _ = cr.stroke();
+    for points in strokes {
+        polyline(cr, points);
     }
+    if pad.looks_erasing {
+        // An eraser's path: wide, faint red.
+        cr.set_source_rgba(0.85, 0.25, 0.25, 0.35);
+        cr.set_line_width(2.0 * inktex_core::erase::ERASER_RADIUS);
+    }
+    polyline(cr, &pad.current);
+}
+
+fn polyline(cr: &gtk::cairo::Context, points: &[Point]) {
+    let mut it = points.iter();
+    let Some(first) = it.next() else { return };
+    cr.move_to(first.x, first.y);
+    if points.len() == 1 {
+        cr.line_to(first.x + 0.1, first.y);
+    }
+    for p in it {
+        cr.line_to(p.x, p.y);
+    }
+    let _ = cr.stroke();
+}
+
+/// Whether the stroke a gesture starts erases: `Some(true)` for a pen's
+/// eraser end, `Some(false)` for a side button (a pen's, held as it
+/// touches, or a mouse's right or middle button), `None` for ink.
+fn eraser(g: &gtk::GestureDrag) -> Option<bool> {
+    let event = g.current_event()?;
+    if event
+        .device_tool()
+        .is_some_and(|t| t.tool_type() == gdk::DeviceToolType::Eraser)
+    {
+        return Some(true);
+    }
+    let held = gdk::ModifierType::BUTTON2_MASK | gdk::ModifierType::BUTTON3_MASK;
+    let side = matches!(g.current_button(), 2 | 3) || event.modifier_state().intersects(held);
+    side.then_some(false)
 }
 
 /// Shows the session's state: status line and candidate buttons.

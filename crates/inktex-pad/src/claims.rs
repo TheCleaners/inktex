@@ -1,9 +1,11 @@
 //! The window pad's undo shortcut. The application keeps the keyboard, so
 //! the input method sees the keys: while the pad has ink it claims the
 //! shortcut from the frontend (`org.inktex.Frontend1.Claim`), which takes
-//! the key from the application and signals it (`ShortcutPressed`). With
-//! an empty pad the claim is released and the application gets the key.
-//! The GNOME Shell extension holds the key itself (`Ink1.GetUndoShortcut`).
+//! the key from the application and signals it (`ShortcutPressed`). It
+//! keeps it after an erasure that emptied the pad, so the key brings the
+//! ink back; otherwise, with an empty pad, the claim is released and the
+//! application gets the key (`ink::undo_key`). The GNOME Shell extension
+//! holds the key itself (`Ink1.UndoKey`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -91,12 +93,7 @@ impl Claims {
     /// Claims the undo shortcut while the pad has ink, and releases it when
     /// it has none.
     pub fn sync(&self, ink: &SharedInk) {
-        let has_ink = !ink.borrow().session.document().strokes().is_empty();
-        let wanted = if has_ink {
-            Some(crate::settings().pad.undo_shortcut).filter(|s| !s.is_empty())
-        } else {
-            None
-        };
+        let wanted = crate::ink::undo_key(ink);
         let conn = {
             let mut state = self.0.borrow_mut();
             if state.claimed == wanted {

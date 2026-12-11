@@ -103,8 +103,11 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   as the window pad does; the rendering is the core's.
 - **Undo shortcut:** the application keeps the keyboard, so the pad cannot
   take keys itself. While it has ink, its undo shortcut (a setting,
-  `<Control>z` by default) undoes the last stroke; with an empty pad the
-  application gets the key, so its own undo still works. On GNOME the
+  `<Control>z` by default) undoes the last stroke, and after an erasure
+  that emptied the pad it brings the ink back. Otherwise, with an empty
+  pad (the last stroke undone, or cleared by an insert), the application
+  gets the key, so its own undo still works (`wants_undo_key` in the
+  core). On GNOME the
   extension grabs the key from the display while the pad has ink
   (`grab_accelerator`, as GNOME Shell's `GrabAccelerator` does); on
   wlroots and Plasma the window pad claims it from the input method
@@ -113,6 +116,14 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   bus connection, so a pad that dies leaves no key taken. Shortcut
   matching is the core's (`shortcut.rs`), the same for both input
   methods.
+- **Erasing:** a scribble over ink erases what it covers, and an eraser
+  path (a pen's eraser end, a side button held, a mouse's right or middle
+  button) erases every stroke it passes near; both are settings, except
+  the eraser end. Each erasure is one undoable edit. Detection is the
+  core's (`erase.rs`): a scribble turns back along its longer side at
+  least four times, each time by a third of its length, and covers
+  strokes most of whose points lie in its area. Over nothing it is ink.
+  On the MathWriting test set no written stroke counts as erasing ink.
 - **After an insert:** the pad closes unless pinned open; opened with
   `inktex-pad --once` it closes whatever the pin. The rule is the core's
   (`closes_after_insert`); the pin is remembered with the placement. Both

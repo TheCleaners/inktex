@@ -17,6 +17,8 @@
 //! [pad]
 //! record = false      # save chosen formulas as ink files
 //! undo_shortcut = "<Control>z"  # undoes a stroke while the pad has ink; "" for none
+//! scribble_erases = true  # scribbling over ink erases it
+//! button_erases = true    # drawing with a pen's side button (or the right button) erases
 //! ```
 
 use std::ffi::OsString;
@@ -66,6 +68,12 @@ pub struct Pad {
     /// application gets it otherwise), as an accelerator (`<Control>z`);
     /// empty for none. Always a valid shortcut or empty.
     pub undo_shortcut: String,
+    /// Whether scribbling over ink erases it.
+    pub scribble_erases: bool,
+    /// Whether drawing with a pen's side button held (or a mouse's right
+    /// or middle button) erases what it touches. A pen's eraser end always
+    /// erases.
+    pub button_erases: bool,
 }
 
 pub const DEFAULT_UNDO_SHORTCUT: &str = "<Control>z";
@@ -75,6 +83,8 @@ impl Default for Pad {
         Pad {
             record: false,
             undo_shortcut: DEFAULT_UNDO_SHORTCUT.to_owned(),
+            scribble_erases: true,
+            button_erases: true,
         }
     }
 }
@@ -131,6 +141,8 @@ impl Config {
                     },
                     ("recognition", "gpu") => set_bool(value, &mut config.recognition.gpu),
                     ("pad", "record") => set_bool(value, &mut config.pad.record),
+                    ("pad", "scribble_erases") => set_bool(value, &mut config.pad.scribble_erases),
+                    ("pad", "button_erases") => set_bool(value, &mut config.pad.button_erases),
                     ("pad", "undo_shortcut") => match value.as_str().map(str::trim) {
                         Some(s) if s.is_empty() || Shortcut::parse(s).is_some() => {
                             config.pad.undo_shortcut = s.to_owned();
@@ -170,13 +182,17 @@ impl Config {
              \n\
              [pad]\n\
              record = {}\n\
-             undo_shortcut = {}\n",
+             undo_shortcut = {}\n\
+             scribble_erases = {}\n\
+             button_erases = {}\n",
             self.tex.scripts,
             self.tex.page_size,
             toml_string(model),
             self.recognition.gpu,
             self.pad.record,
             toml_string(&self.pad.undo_shortcut),
+            self.pad.scribble_erases,
+            self.pad.button_erases,
         )
     }
 }
@@ -316,9 +332,11 @@ mod tests {
         let (c, warnings) = Config::parse(
             "[tex]\nscripts = false\npage_size = 5\n\
              [recognition]\nmodel = \"texteller\"\ngpu = false\n\
-             [pad]\nrecord = true\nundo_shortcut = \"<Alt>BackSpace\"\n",
+             [pad]\nrecord = true\nundo_shortcut = \"<Alt>BackSpace\"\n\
+             scribble_erases = false\nbutton_erases = false\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(!c.pad.scribble_erases && !c.pad.button_erases);
         assert_eq!(c.pad.undo_shortcut, "<Alt>BackSpace");
         assert!(!c.tex.scripts);
         assert_eq!(c.tex.page_size, 5);
@@ -372,6 +390,8 @@ mod tests {
         c.recognition.gpu = false;
         c.pad.record = true;
         c.pad.undo_shortcut = String::new();
+        c.pad.scribble_erases = false;
+        c.pad.button_erases = false;
         assert_eq!(Config::parse(&c.to_toml()), (c, vec![]));
         assert_eq!(
             Config::parse(&Config::default().to_toml()),

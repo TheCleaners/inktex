@@ -20,6 +20,7 @@ crates/inktex-core/     platform-independent core (Rust; sync, no I/O)
   src/keysym.rs         X keysyms → core keys (IBus and fcitx5 both use them)
   src/session.rs        ink session: recognition requests, stale results, candidates
   src/shortcut.rs       accelerators (<Control>z) matched against X keysyms
+  src/erase.rs          erasing with a stroke: scribbles, eraser paths
 crates/inktex-config/   the settings file (config.toml): format, reading, writing
 crates/inktex-ibus/     IBus frontend (Rust, zbus; no libibus)
   src/address.rs        finding ibus-daemon's bus

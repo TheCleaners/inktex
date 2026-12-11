@@ -9,6 +9,7 @@
    on, Down lowers the candidates per page: each change is saved at once,
    and what was there and not shown (the model) is kept.
 4. The undo shortcut's button takes the next key pressed.
+5. The erasing switches are saved.
 
 Usage: settings_test.py <inktex-settings> <inktex-recognizer>
 """
@@ -109,6 +110,15 @@ def main():
                      what="the undo shortcut saved")
     checks.true("the next key pressed becomes the undo shortcut",
                 'undo_shortcut = "<Control>y"' in saved())
+
+    # Then (past the button for no shortcut) the scribble switch.
+    for _ in range(2):
+        keys.key("Tab")
+    keys.key("space")
+    inktest.wait_for(lambda: "scribble_erases = false" in saved(),
+                     what="scribbling turned off")
+    checks.true("the scribble switch turns erasing by scribbling off",
+                "scribble_erases = false" in saved() and "button_erases = true" in saved())
 
     # For looking at the window: INKTEX_TEST_SCREENSHOT=out.png (needs grim).
     shot = os.environ.get("INKTEX_TEST_SCREENSHOT")

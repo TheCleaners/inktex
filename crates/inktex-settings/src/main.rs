@@ -257,6 +257,23 @@ fn build(app: &gtk::Application) {
         "Undoes the last stroke while the pad has ink; otherwise the application gets the key",
         &shortcut_control(&config.pad.undo_shortcut, &state),
     );
+    row(
+        &pad,
+        "Scribble to erase",
+        "Scribbling back and forth over ink erases it",
+        &switch(config.pad.scribble_erases, &state, |c, on| {
+            c.pad.scribble_erases = on
+        }),
+    );
+    row(
+        &pad,
+        "Side buttons erase",
+        "Drawing with a pen's side button, or the right mouse button, erases what it touches; \
+         a pen's eraser end always erases",
+        &switch(config.pad.button_erases, &state, |c, on| {
+            c.pad.button_erases = on
+        }),
+    );
     content.append(&pad);
 
     let where_ = path.map_or_else(

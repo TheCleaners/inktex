@@ -276,6 +276,28 @@ def main():
                 last_text() != before
                 and count("ink", "inktex-pad: undo") == undos + 1)
 
+    # Scribbling over ink erases it; so does an eraser path (here the
+    # right button, as a pen's side button). Undo brings the ink back.
+    session.draw_stroke()
+    session.scribble_over_stroke()
+    inktest.wait_for(lambda: log_has("ink", "inktex-pad: scribble erased 1"),
+                     what="the scribble erasing")
+    checks.true("scribbling over a stroke erases it, and is not kept as ink",
+                log_has("ink", "inktex-pad: scribble erased 1"))
+    session.draw_stroke()
+    session.erase_across_stroke()
+    inktest.wait_for(lambda: log_has("ink", "inktex-pad: erased 1"), what="the eraser path")
+    checks.true("a right-button path erases the stroke it crosses",
+                log_has("shell", "inktex-shell: eraser stroke")
+                and log_has("ink", "inktex-pad: erased 1"))
+    undos = count("ink", "inktex-pad: undo")
+    keys.ctrl("z")
+    inktest.wait_for(lambda: count("ink", "inktex-pad: undo") > undos, what="the erasure undone")
+    checks.true("after an erasure empties the pad, Ctrl+Z brings the ink back",
+                count("ink", "inktex-pad: undo") > undos)
+    shown = count("shell", "inktex-shell: status")
+    inktest.wait_for(lambda: count("shell", "inktex-shell: status") > shown, what="new state")
+
     if os.path.exists(gnomesession.PREFS_HOST):
         started = os.path.join(work, "settings-started")
         with open(os.path.join(session.apps, "applications", "org.inktex.Settings.desktop"),

@@ -40,6 +40,16 @@ pub enum Status {
 /// Results kept for stroke sets no longer on the canvas (for undo).
 const CACHE_LIMIT: usize = 64;
 
+/// What a stroke did (`InkSession::add_ink`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Added {
+    Stroke,
+    /// A scribble: it erased this many strokes.
+    Erased(usize),
+    /// An empty stroke.
+    Nothing,
+}
+
 #[derive(Debug, Default)]
 pub struct InkSession {
     doc: InkDocument,
@@ -49,6 +59,9 @@ pub struct InkSession {
     cache: HashMap<Vec<StrokeId>, Vec<Recognized>>,
     /// Insertion order of `cache`, oldest first.
     cache_order: Vec<Vec<StrokeId>>,
+    /// The last edit was an erasure the user made (a scribble, an eraser,
+    /// Clear), so the undo shortcut brings the ink back.
+    erased: bool,
 }
 
 impl InkSession {
@@ -67,6 +80,39 @@ impl InkSession {
             self.relayout();
         }
         added
+    }
+
+    /// Adds a finished stroke, unless `scribbles_erase` and it scribbles
+    /// over ink: then it erases what it covers, as one undoable edit, and
+    /// is not kept. A scribble over nothing is ink.
+    pub fn add_ink(&mut self, points: Vec<Point>, scribbles_erase: bool) -> Added {
+        if scribbles_erase && crate::erase::is_scribble(&points) {
+            let covered = crate::erase::scribbled_over(&points, self.doc.strokes());
+            if !covered.is_empty() {
+                return Added::Erased(self.erase(&covered));
+            }
+        }
+        if self.add_stroke(points) {
+            Added::Stroke
+        } else {
+            Added::Nothing
+        }
+    }
+
+    /// Erases every stroke an eraser path touches, as one undoable edit.
+    /// Returns how many.
+    pub fn erase_along(&mut self, path: &[Point]) -> usize {
+        let touched = crate::erase::touched(path, self.doc.strokes());
+        self.erase(&touched)
+    }
+
+    fn erase(&mut self, ids: &[StrokeId]) -> usize {
+        let n = self.doc.erase(ids);
+        if n > 0 {
+            self.relayout();
+            self.erased = true;
+        }
+        n
     }
 
     pub fn undo(&mut self) -> bool {
@@ -90,10 +136,21 @@ impl InkSession {
         if !self.doc.is_empty() {
             self.doc.clear();
             self.relayout();
+            self.erased = true;
         }
     }
 
+    /// Whether the pad's undo shortcut should undo here rather than reach
+    /// the application: while there is ink, and after an erasure that
+    /// emptied the pad (so the key brings the ink back). Not once the last
+    /// stroke was undone, nor after the pad was cleared for an insert:
+    /// there the application's own undo is wanted.
+    pub fn wants_undo_key(&self) -> bool {
+        !self.doc.is_empty() || self.erased
+    }
+
     fn relayout(&mut self) {
+        self.erased = false;
         self.doc.relayout(&SingleExpression);
         // New regions whose strokes were recognized before need no request.
         let dirty: Vec<RegionId> = self
@@ -221,6 +278,7 @@ impl InkSession {
     pub fn take(&mut self, index: usize) -> Option<String> {
         let text = self.candidates().into_iter().nth(index)?;
         self.clear();
+        self.erased = false;
         Some(text)
     }
 }

@@ -208,7 +208,15 @@ org.inktex.Frontend1            (bus name org.inktex.Frontend, object
 org.inktex.Ink1                 (bus name org.inktex.Ink, object
                                  /org/inktex/Ink1; inktex-pad --shell, for
                                  the GNOME Shell extension)
-  AddStroke(a(dddd) points)     a finished stroke: (x, y, t_ms, pressure)
+  AddStroke(a(dddd) points)     a finished stroke: (x, y, t_ms, pressure);
+                                a scribble over ink erases what it covers
+                                instead (when the settings say so)
+  EraseStroke(a(dddd) points, b eraser_end)
+      a stroke drawn with an eraser: a pen's eraser end (true), or a side
+      button (false), which erases only when the settings say so and is
+      ink otherwise; erases every stroke it passes near
+  GetButtonErases() -> (b)      whether side buttons erase (the setting),
+                                for drawing their path as an eraser's
   Undo()
   Clear()
   Choose(u index) -> (s text, b committed)
@@ -221,9 +229,13 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
       formula, or not pinned; inktex-core's closes_after_insert)
   Once()                        the pad was opened for one formula
                                 (inktex-pad --once)
-  GetUndoShortcut() -> (s shortcut)
-      the setting (`<Control>z`; empty for none): the extension holds it
-      while the pad has ink, and calls Undo
+  GetUndoKey() -> (s shortcut)
+  signal UndoKey(s shortcut)
+      the shortcut the extension holds now (the setting, `<Control>z`), or
+      empty: held while the pad has ink, and after an erasure that emptied
+      it, but not once it was cleared for an insert (inktex-core's
+      wants_undo_key); pressed, the extension calls Undo. Sent with each
+      Changed
   GetPinned() -> (b pinned)
   SetPinned(b pinned)           remembered in pad.json with the placement
   GetState() -> (s status, s message, as candidates, aa(dd) strokes)

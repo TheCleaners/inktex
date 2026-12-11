@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gtk4::glib;
 use inktex_core::ink::Point;
-use inktex_core::session::{InkSession, Status};
+use inktex_core::session::{Added, InkSession, Status};
 
 use crate::dbus;
 
@@ -67,12 +67,37 @@ pub fn pen_down(ink: &SharedInk) {
     ink.borrow_mut().generation += 1;
 }
 
+/// A stroke drawn: ink, or, scribbled over ink, an erasure (a setting).
 pub fn add_stroke(ink: &SharedInk, points: Vec<Point>) {
     let n = points.len();
-    if ink.borrow_mut().session.add_stroke(points) {
-        debug!("stroke {n} points");
+    let scribbles_erase = crate::settings().pad.scribble_erases;
+    match ink.borrow_mut().session.add_ink(points, scribbles_erase) {
+        Added::Stroke => debug!("stroke {n} points"),
+        Added::Erased(k) => debug!("scribble erased {k}"),
+        Added::Nothing => {}
     }
     edited(ink);
+}
+
+/// A stroke drawn with an eraser: a pen's eraser end, or a side button
+/// (or a mouse's right or middle button), which erases when the settings
+/// say so and draws otherwise.
+pub fn eraser_stroke(ink: &SharedInk, points: Vec<Point>, eraser_end: bool) {
+    if !eraser_end && !crate::settings().pad.button_erases {
+        add_stroke(ink, points);
+        return;
+    }
+    let n = ink.borrow_mut().session.erase_along(&points);
+    debug!("erased {n}");
+    edited(ink);
+}
+
+/// The shortcut the pad should hold now, if any: its undo shortcut, while
+/// undoing there is wanted (`InkSession::wants_undo_key`).
+pub fn undo_key(ink: &SharedInk) -> Option<String> {
+    let wanted = ink.borrow().session.wants_undo_key();
+    let key = crate::settings().pad.undo_shortcut;
+    (wanted && !key.is_empty()).then_some(key)
 }
 
 pub fn undo(ink: &SharedInk) {

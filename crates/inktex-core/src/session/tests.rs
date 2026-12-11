@@ -205,3 +205,71 @@ fn the_pad_closes_after_an_insert_unless_pinned() {
     assert!(closes_after_insert(true, true));
     assert!(closes_after_insert(false, true));
 }
+
+fn zigzag(x0: f64, x1: f64, n: usize) -> Vec<Point> {
+    (0..=n)
+        .map(|i| Point::new(if i % 2 == 0 { x0 } else { x1 }, 2.0 + i as f64, i as f64))
+        .collect()
+}
+
+#[test]
+fn a_scribble_over_ink_erases_it_and_undo_brings_it_back() {
+    let mut s = InkSession::new();
+    assert_eq!(s.add_ink(line(10.0), true), Added::Stroke);
+    assert_eq!(s.add_ink(zigzag(0.0, 30.0, 6), true), Added::Erased(1));
+    assert!(s.document().is_empty());
+    assert_eq!(s.status(), Status::Empty);
+    assert!(s.undo());
+    assert_eq!(s.document().strokes().len(), 1);
+}
+
+#[test]
+fn a_scribble_over_nothing_or_turned_off_is_ink() {
+    let mut s = InkSession::new();
+    assert_eq!(s.add_ink(zigzag(0.0, 30.0, 6), true), Added::Stroke);
+    let mut s = InkSession::new();
+    s.add_ink(line(10.0), true);
+    assert_eq!(s.add_ink(zigzag(0.0, 30.0, 6), false), Added::Stroke);
+    assert_eq!(s.document().strokes().len(), 2);
+}
+
+#[test]
+fn an_eraser_path_erases_what_it_touches() {
+    let mut s = InkSession::new();
+    s.add_ink(line(10.0), true);
+    s.add_ink(line(100.0), true);
+    let across = vec![Point::new(12.0, -5.0, 0.0), Point::new(12.0, 20.0, 10.0)];
+    assert_eq!(s.erase_along(&across), 1);
+    assert_eq!(s.document().strokes().len(), 1);
+    assert_eq!(s.erase_along(&across), 0);
+    assert!(s.undo());
+    assert_eq!(s.document().strokes().len(), 2);
+}
+
+#[test]
+fn the_undo_key_stays_after_erasing_but_not_after_an_insert() {
+    let mut s = InkSession::new();
+    assert!(!s.wants_undo_key());
+    s.add_ink(line(10.0), true);
+    assert!(s.wants_undo_key());
+    s.erase_along(&[Point::new(12.0, -5.0, 0.0), Point::new(12.0, 20.0, 10.0)]);
+    assert!(s.document().is_empty());
+    assert!(s.wants_undo_key(), "Ctrl+Z brings back what was erased");
+    s.undo();
+    let req = s.next_request().unwrap();
+    s.finish(req.region, Ok(answer(&req)));
+    assert!(s.take(0).is_some());
+    assert!(
+        !s.wants_undo_key(),
+        "after an insert the application's undo is wanted"
+    );
+    s.add_ink(line(10.0), true);
+    assert!(s.wants_undo_key());
+    // Undoing the last stroke hands the key back, though there is more
+    // to undo (the insert's clear).
+    s.undo();
+    assert!(!s.wants_undo_key());
+    s.add_ink(line(10.0), true);
+    s.clear();
+    assert!(s.wants_undo_key(), "Clear is an erasure too");
+}

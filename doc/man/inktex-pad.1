@@ -34,13 +34,22 @@ erases the canvas, and
 .B Close
 closes the pad.
 .PP
+Scribbling back and forth over ink erases what it covers; the scribble
+itself is not kept.
+A pen's eraser end erases every stroke it passes over, and so, unless
+turned off, does drawing with a pen's side button held or with the right
+or middle mouse button; the path shows in faint red while drawn.
+Undo brings erased strokes back.
+.PP
 While the pad has ink, the undo shortcut
 .RB ( Ctrl+Z
 by default; see
 .BR inktex\-settings (1))
 also takes back the last stroke, so a hand on the keyboard can undo while
 the other holds the pen.
-With an empty pad the key goes to the application as usual.
+It keeps working after an erasure that emptied the pad, to bring the ink
+back; otherwise, with an empty pad, the key goes to the application as
+usual.
 On GNOME the InkTeX Shell extension holds the key; elsewhere the pad
 claims it from the input method (fcitx5 or IBus), which keeps it from
 the application while the pad has ink, whatever input method is active

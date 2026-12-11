@@ -28,6 +28,7 @@ sys.path.insert(0, HERE)
 import uskeys  # noqa: E402
 
 BTN_LEFT = 0x110
+BTN_RIGHT = 0x111
 SHIFT_MASK = 1  # the Shift modifier's bit in an xkb keymap
 CONTROL_MASK = 4  # and Control's
 
@@ -129,6 +130,9 @@ def main():
             pointer.frame()
         elif cmd in ("down", "up"):
             pointer.button(t, BTN_LEFT, 1 if cmd == "down" else 0)
+            pointer.frame()
+        elif cmd in ("right-down", "right-up"):
+            pointer.button(t, BTN_RIGHT, 1 if cmd == "right-down" else 0)
             pointer.frame()
         elif cmd == "key":
             press(uskeys.NAMED_KEYS[rest])
