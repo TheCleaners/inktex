@@ -32,6 +32,10 @@ pub trait Backend: Send {
         image: &GrayImage,
         max_candidates: usize,
     ) -> Result<Vec<Candidate>, Error>;
+    /// Where the model runs, for people reading `bench` output.
+    fn placement(&self) -> String {
+        "cpu".into()
+    }
     /// Timings of the last `recognize`, when the backend records them.
     fn last_timings(&self) -> Option<Timings> {
         None

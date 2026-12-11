@@ -76,13 +76,38 @@ trait Backend: Send {
 - **Why this route:** Vulkan compute works across AMD, Intel and NVIDIA,
   through Mesa or the vendor drivers that desktops already have. That makes
   it the GPU route with the fewest packaging problems.
-- **Candidate implementations:**
-  - ONNX Runtime's WebGPU execution provider (Dawn on Vulkan). Not in
-    distribution builds, so it ships as a separate runtime built by InkTeX.
-  - The pure-Rust `burn` with a `wgpu` backend, importing the ONNX model.
-  - `ncnn` (Vulkan), which would need its own model conversion.
-- **Decision deferred:** choose between these after a latency comparison
-  with TexTeller.
+- **Implementation:** ONNX Runtime's WebGPU execution provider (Dawn on
+  Vulkan), so the same model files and decoding code serve the CPU and the
+  GPU.
+- **Only the encoder goes to the GPU.** TexTeller, on a mid-range discrete
+  GPU against 8 CPU threads, for short formulas (5–7 tokens):
+
+  | Encoder | Decoder | Per formula | Encode | Decode per token |
+  |---|---|---|---|---|
+  | int8, CPU | int8, CPU | ~250 ms | ~170 ms | ~14 ms |
+  | fp32, GPU | fp32, GPU | ~280 ms | ~50 ms | ~43 ms |
+  | int8, GPU | int8, GPU | ~900 ms | ~320 ms | ~105 ms |
+  | fp32, GPU | int8, CPU | ~145 ms | ~61 ms | ~15 ms |
+  | fp16, GPU | int8, CPU | ~125 ms | ~40 ms | ~15 ms |
+
+  - The encoder runs once per formula on a fixed-size image: the GPU runs
+    it four to five times faster in fp16.
+  - The decoder runs once per token, on small tensors: on the GPU each
+    step pays for moving the cache and for operators that fall back to
+    the CPU, so it is slower there. Int8 is slower still, since WebGPU
+    lacks integer matrix kernels.
+  - The fp16 encoder is slow on the CPU (~330 ms), so a model carries both:
+    `encoder` for the CPU, `encoder_gpu` for the GPU.
+  - Long formulas gain less: decoding dominates them.
+- **Selection:** the recognizer runs `encoder_gpu` on WebGPU when the model
+  names one and the ONNX Runtime it runs with has the provider; when the
+  provider cannot start (no usable GPU) it loads the CPU encoder instead.
+  `INKTEX_GPU=0` keeps everything on the CPU.
+- **Where the runtime comes from:** distribution builds of ONNX Runtime
+  have no WebGPU provider, though Dawn itself is packaged in Debian. The
+  recognizer asks for the provider by name, so it uses the GPU as soon as
+  the ONNX Runtime it links has it; InkTeX does not ship a runtime of its
+  own.
 
 ### Vendor GPU stacks
 - **CUDA/TensorRT and ROCm/MIGraphX** are the fastest on their own

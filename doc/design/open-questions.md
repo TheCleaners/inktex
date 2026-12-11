@@ -5,7 +5,7 @@ experiment yet. Each one is listed with how it will be settled.
 
 | Question | Why it matters | How to settle |
 |---|---|---|
-| How fast is TexTeller on the GPU (fp16 through Vulkan or WebGPU)? On the CPU, int8 takes about 0.45 s for a 30-token formula and 0.27 s for a short one. | Whether a GPU tier is worth its packaging cost for TexTeller | `inktex-recognizer bench` once a GPU backend exists |
+| How much do long formulas gain from the GPU encoder? Short ones (5–7 tokens) go from ~250 ms to ~125 ms; decoding (~15 ms a token, on the CPU) dominates long ones. | Whether the decoder is worth optimizing next (for example an fp16 decoder on the GPU with the cache kept there) | `inktex-recognizer bench` on 30-token fixtures |
 | Should the recognizer service run with a fixed `malloc` mmap threshold (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`)? It returns about 100 MB of heap the C library keeps after recognitions (int8 TexTeller: ~450 MB resident down to ~360 MB), but each large tensor then costs an `mmap` and fresh pages. | Memory on small machines; the service idles out, but holds this while active | Timing over many runs on a quiet machine, and on a slow one |
 | Does int8 quantization cost TexTeller accuracy on real ink? | Whether the int8 variant can be the default | Evaluation set, fp32 against int8 |
 | How well does TexTeller read real pen, touch and mouse ink, beyond the synthetic fixtures in `tests/data/ink`? | Whether the rendering rules (fixed ink height and stroke width) suit the model | Evaluation set; compare rendering settings |
@@ -14,7 +14,7 @@ experiment yet. Each one is listed with how it will be settled.
 | Keys injected microseconds apart, faster than fcitx5 sees the application acknowledge each change (input-method-v2 `done`), sometimes lose a commit between sway and GTK4. At typing speed (the tests type 15 ms apart) nothing is lost. Is there a real typing pattern, such as a key repeat or a paste through the input method, that is that fast? | Commit reliability on wlroots | Stress test with key repeat |
 | Do some toolkits drop text committed in the same moment as focus-in, so that held text needs a short delay (as IBus's emoji picker uses)? GTK4 under sway takes it at once, and fcitx5 commits held text at focus-in without a delay. A commit made at the focus-in that a newly added keyboard device triggered was seen dropped, which a real keyboard does not cause | Commit-on-refocus reliability | Milestone 4, across toolkits |
 | Does Mutter respect `accept-focus = false` for XWayland windows? | Possible simpler GNOME fallback | Quick test |
-| Can ONNX Runtime's WebGPU provider be built and shipped as an add-on runtime? | Choice of cross-vendor GPU route | Build experiment |
+| Will distributions build ONNX Runtime with the WebGPU provider (Debian packages Dawn already)? Until one does, the GPU encoder needs a runtime from elsewhere | Whether users get the GPU without extra steps | Ask the ONNX Runtime packagers |
 | Which NPU runtimes support a split encoder (NPU) / decoder (CPU) setup on Linux? | NPU tier feasibility | Test on Intel and AMD NPU hardware |
 | Can the default model be trained without non-commercial data and still be good enough? | Licensing of the default install | Ablation without MathWriting |
 | What is the iOS keyboard extension memory ceiling on current devices? | iOS ink mode | Device test, when iOS work starts |

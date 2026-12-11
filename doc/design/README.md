@@ -55,8 +55,9 @@ platform's normal input method machinery.
 2. **Recognizer service:** a command-line tool and D-Bus service that turns
    strokes into LaTeX. It runs an existing open model on the CPU and on the GPU
    (through Vulkan), and records how long recognition takes on each.
-   The CPU part is in place: `inktex-recognizer` with TexTeller through ONNX
-   Runtime, D-Bus activation, and `bench`.
+   In place: `inktex-recognizer` with TexTeller through ONNX Runtime, D-Bus
+   activation, and `bench`; the encoder runs on the GPU when ONNX Runtime
+   has the WebGPU provider, which distribution builds lack.
 3. **fcitx5 addon:** the same core behind fcitx5, tested on KDE Plasma and
    sway. The addon is in place and tested inside fcitx5 and end to end
    under headless sway and headless KWin, on Debian and Fedora.

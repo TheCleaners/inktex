@@ -7,13 +7,13 @@ use std::time::Instant;
 
 use inktex_core::render::GrayImage;
 use ndarray::{Array, Array2, Axis, IxDyn};
-use ort::ep;
+use ort::ep::{self, ExecutionProvider};
 use ort::session::{Session, SessionInputValue, builder::GraphOptimizationLevel};
 use ort::value::{DynValue, Tensor};
 
 use crate::backend::{Backend, Candidate, Timings};
 use crate::detok::Detokenizer;
-use crate::manifest::{Architecture, Decoder, Input, Model};
+use crate::manifest::{Architecture, Decoder, Files, Input, Model};
 use crate::{Error, preprocess};
 
 impl From<ort::Error> for Error {
@@ -31,6 +31,49 @@ pub struct OnnxBackend {
     /// The decoder's `past_key_values.*` inputs, in declaration order.
     past_names: Vec<String>,
     last: Timings,
+    encoder_device: Device,
+}
+
+/// Where a model part runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Device {
+    Cpu,
+    WebGpu,
+}
+
+impl Device {
+    fn name(self) -> &'static str {
+        match self {
+            Device::Cpu => "cpu",
+            Device::WebGpu => "webgpu",
+        }
+    }
+}
+
+/// The encoders to try, in order: the model's GPU encoder on WebGPU when
+/// it has one, ONNX Runtime has WebGPU and the GPU is not turned off; then
+/// the CPU encoder.
+fn encoder_plan(files: &Files, webgpu: bool, gpu_allowed: bool) -> Vec<(&str, Device)> {
+    let mut plan = Vec::new();
+    if let Some(gpu) = &files.encoder_gpu
+        && webgpu
+        && gpu_allowed
+    {
+        plan.push((gpu.as_str(), Device::WebGpu));
+    }
+    plan.push((files.encoder.as_str(), Device::Cpu));
+    plan
+}
+
+/// `INKTEX_GPU=0` keeps everything on the CPU.
+fn gpu_allowed() -> bool {
+    std::env::var_os("INKTEX_GPU").is_none_or(|v| v != "0")
+}
+
+fn debug(args: std::fmt::Arguments<'_>) {
+    if std::env::var_os("INKTEX_DEBUG").is_some() {
+        eprintln!("inktex-recognizer: {args}");
+    }
 }
 
 impl OnnxBackend {
@@ -40,24 +83,44 @@ impl OnnxBackend {
             return Err(Error::new(format!("{:?} is not supported", m.architecture)));
         }
         let env = ort::init().with_name("inktex").build()?;
-        let session = |file: &str| -> Result<Session, Error> {
+        let session = |file: &str, device: Device| -> Result<Session, Error> {
             let path = model.file(file);
             let builder_err = |e: ort::Error<_>| Error::new(format!("onnxruntime: {e}"));
+            // The CPU arena grows in power-of-two chunks and never shrinks:
+            // it holds about a third of the int8 model's resident memory,
+            // and recognition is no faster with it.
+            let cpu = ep::CPU::default().with_arena_allocator(false).build();
+            let providers = match device {
+                Device::Cpu => vec![cpu],
+                // Operators WebGPU lacks run on the CPU.
+                Device::WebGpu => vec![ep::WebGPU::default().build().error_on_failure(), cpu],
+            };
             Session::builder(&env)?
                 .with_optimization_level(GraphOptimizationLevel::Level3)
                 .map_err(builder_err)?
                 .with_intra_threads(threads)
                 .map_err(builder_err)?
-                // The CPU arena grows in power-of-two chunks and never
-                // shrinks: it holds about a third of the int8 model's
-                // resident memory, and recognition is no faster with it.
-                .with_execution_providers([ep::CPU::default().with_arena_allocator(false).build()])
+                .with_execution_providers(providers)
                 .map_err(builder_err)?
                 .commit_from_file(&path)
                 .map_err(|e| Error::new(format!("{}: {e}", path.display())))
         };
-        let encoder = session(&m.files.encoder)?;
-        let decoder = session(&m.files.decoder)?;
+        let webgpu = ep::WebGPU::is_available().unwrap_or(false);
+        let mut encoder = None;
+        for (file, device) in encoder_plan(&m.files, webgpu, gpu_allowed()) {
+            match session(file, device) {
+                Ok(s) => {
+                    encoder = Some((s, device));
+                    break;
+                }
+                // The GPU may be missing or failing: the CPU encoder is next.
+                Err(e) if device != Device::Cpu => debug(format_args!("{device:?}: {e}")),
+                Err(e) => return Err(e),
+            }
+        }
+        let (encoder, encoder_device) =
+            encoder.ok_or_else(|| Error::new("no encoder could be loaded"))?;
+        let decoder = session(&m.files.decoder, Device::Cpu)?;
         let tokenizer = model.file(&m.files.tokenizer);
         let detok = Detokenizer::from_json(
             &std::fs::read_to_string(&tokenizer)
@@ -77,6 +140,7 @@ impl OnnxBackend {
             detok,
             past_names,
             last: Timings::default(),
+            encoder_device,
         })
     }
 
@@ -189,6 +253,10 @@ impl Backend for OnnxBackend {
         "onnxruntime"
     }
 
+    fn placement(&self) -> String {
+        format!("encoder on {}, decoder on cpu", self.encoder_device.name())
+    }
+
     fn last_timings(&self) -> Option<Timings> {
         Some(self.last)
     }
@@ -224,5 +292,44 @@ impl Backend for OnnxBackend {
         } else {
             vec![Candidate { latex, score }]
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(gpu: Option<&str>) -> Files {
+        Files {
+            encoder: "enc.onnx".into(),
+            decoder: "dec.onnx".into(),
+            tokenizer: "tok.json".into(),
+            encoder_gpu: gpu.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn gpu_encoder_first_when_everything_allows_it() {
+        let f = files(Some("enc16.onnx"));
+        assert_eq!(
+            encoder_plan(&f, true, true),
+            [("enc16.onnx", Device::WebGpu), ("enc.onnx", Device::Cpu)]
+        );
+    }
+
+    #[test]
+    fn cpu_encoder_otherwise() {
+        let cpu_only = [("enc.onnx", Device::Cpu)];
+        // ONNX Runtime without WebGPU (distribution builds), the GPU turned
+        // off, or a model without a GPU encoder.
+        assert_eq!(
+            encoder_plan(&files(Some("enc16.onnx")), false, true),
+            cpu_only
+        );
+        assert_eq!(
+            encoder_plan(&files(Some("enc16.onnx")), true, false),
+            cpu_only
+        );
+        assert_eq!(encoder_plan(&files(None), true, true), cpu_only);
     }
 }

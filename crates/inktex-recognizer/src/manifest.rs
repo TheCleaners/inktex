@@ -57,6 +57,11 @@ pub struct Files {
     pub encoder: String,
     pub decoder: String,
     pub tokenizer: String,
+    /// The encoder for a GPU, in floating point (fp16): used instead of
+    /// `encoder` when ONNX Runtime has a GPU execution provider. The
+    /// decoder always runs on the CPU, where it is faster.
+    #[serde(default)]
+    pub encoder_gpu: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -241,6 +246,17 @@ mod tests {
         assert_eq!(m.input.size, 448);
         assert_eq!(m.decoder.start_token, 0);
         assert_eq!(m.render_options(), RenderOptions::default());
+    }
+
+    #[test]
+    fn gpu_encoder_is_optional() {
+        assert_eq!(Manifest::parse(TEXTELLER).unwrap().files.encoder_gpu, None);
+        let text = TEXTELLER.replace(
+            "tokenizer = \"tokenizer.json\"",
+            "tokenizer = \"tokenizer.json\"\nencoder_gpu = \"encoder_fp16.onnx\"",
+        );
+        let m = Manifest::parse(&text).unwrap();
+        assert_eq!(m.files.encoder_gpu.as_deref(), Some("encoder_fp16.onnx"));
     }
 
     #[test]

@@ -54,6 +54,8 @@ Recognize each file once to warm up, then
 .B \-\-repeat
 times, and print the mean time per recognition and where it went:
 preprocessing, encoding, and decoding per output token.
+The first line says where the model runs (for example
+.BR "encoder on webgpu, decoder on cpu" ).
 Also print the resident memory after the warm\-up and how much it changed
 over the timed runs; memory that keeps growing with
 .B \-\-repeat
@@ -157,12 +159,30 @@ Its weights are in external data files
 .RI ( name .onnx.data )
 next to the graph files the manifest names, which keeps the recognizer's
 resident memory close to their size.
+It also writes an fp16 copy of the encoder for the GPU (see
+.BR GPU ).
 It needs Python with the
 .B onnx
 and
 .B onnxruntime
 modules.
+.SS GPU
+When the model names a GPU encoder (the int8 TexTeller does) and the
+ONNX Runtime library the recognizer runs with has the WebGPU execution
+provider, the encoder runs on the GPU, through Vulkan, and the decoder
+stays on the CPU, where it is faster.
+This cuts the time per formula roughly in half.
+Distribution builds of ONNX Runtime have no WebGPU provider; with them,
+or when no GPU can be used, everything runs on the CPU.
 .SH ENVIRONMENT
+.TP
+.B INKTEX_GPU
+Set to
+.B 0
+to keep everything on the CPU.
+.TP
+.B INKTEX_DEBUG
+When set, report on standard error why the GPU encoder could not be used.
 .TP
 .B INKTEX_MODEL_PATH
 A colon\-separated list of directories searched for models before the

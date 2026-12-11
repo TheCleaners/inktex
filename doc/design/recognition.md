@@ -63,7 +63,10 @@ any one model:
 - `architecture`: picks the decoding code (`vision-encoder-decoder`).
 - `block_kinds`: which block kinds the model recognizes whole (see
   [structured-input.md](structured-input.md)).
-- `[files]`: encoder, decoder and tokenizer file names.
+- `[files]`: encoder, decoder and tokenizer file names, and optionally
+  `encoder_gpu`: a floating-point (fp16) encoder used instead of `encoder`
+  when ONNX Runtime has a GPU execution provider (see
+  [inference-backends.md](inference-backends.md#gpu-through-vulkan-or-webgpu-any-vendor)).
 - `[input]`: input size, mean, standard deviation, trim threshold.
 - `[decoder]`: start and end tokens, maximum output length.
 - `[render]`: optional overrides of the rendering rules.

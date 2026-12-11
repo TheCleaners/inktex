@@ -240,8 +240,9 @@ fn bench(o: &Options) -> Result<(), Error> {
     let t = Instant::now();
     let mut r = Recognizer::load(o.backend, model.as_ref(), o.threads)?;
     println!(
-        "backend {} model {} threads {}: loaded in {} ms",
+        "backend {} ({}) model {} threads {}: loaded in {} ms",
         r.backend_id(),
+        r.placement(),
         if r.model_id().is_empty() {
             "-"
         } else {

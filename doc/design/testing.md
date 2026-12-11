@@ -132,3 +132,8 @@ from the compositors, which a container cannot grant.
   `INKTEX_TEST_MODEL` (a model id or directory) or the first installed
   model (`tools/fetch-texteller.sh`), and skips (exit code 77) without
   one. It looks for models before isolating the test's HOME.
+- **GPU:** which encoder runs where is a unit test (`encoder_plan` in
+  `onnx.rs`). The GPU itself needs ONNX Runtime with the WebGPU provider,
+  which distribution builds lack, so the suite never reaches it with them;
+  with such a runtime, `recognizer_model` runs the GPU encoder, and
+  `inktex-recognizer bench` says where each part ran.

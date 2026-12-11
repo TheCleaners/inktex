@@ -23,7 +23,9 @@ ndarray = "0.17"
 async-channel = "2.5"
 # ONNX Runtime bindings: still a release candidate, so pinned exactly. Not
 # in Debian; linked against the system libonnxruntime through pkg-config.
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "pkg-config", "api-23"] }
+# "webgpu" only compiles the provider's type: the WebGPU encoder is used
+# when the linked runtime has the provider, which distribution builds lack.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "pkg-config", "api-23", "webgpu"] }
 # The pad: GTK 4 and wlr-layer-shell, at Debian's versions.
 gtk4 = "0.11"
 gtk4-layer-shell = "0.8"

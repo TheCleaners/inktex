@@ -12,6 +12,12 @@ result is a new model directory whose manifest has "-int8" appended to its
 id and a higher priority, so it is preferred when no model is chosen; the
 tokenizer and license are copied.
 
+It also writes an fp16 copy of the encoder (NAME_fp16.onnx, float32
+inputs and outputs), named as the manifest's encoder_gpu: the recognizer
+runs it on the GPU when ONNX Runtime has the WebGPU provider, where it is
+several times faster than the int8 encoder on the CPU. The decoder stays
+int8 on the CPU, where it is faster than on the GPU.
+
 usage: tools/quantize-model.py SRC [DEST]
   SRC   a model directory (with model.toml), e.g. the one
         tools/fetch-texteller.sh installs
@@ -32,7 +38,9 @@ def main():
     src = os.path.abspath(sys.argv[1])
     dest = os.path.abspath(sys.argv[2]) if len(sys.argv) == 3 else src.rstrip("/") + "-int8"
     try:
+        import onnx
         from onnxruntime.quantization import QuantType, quantize_dynamic
+        from onnxruntime.transformers.float16 import convert_float_to_float16
     except ImportError as e:
         sys.exit(f"{sys.argv[0]}: needs the onnx and onnxruntime Python modules ({e})")
 
@@ -41,6 +49,8 @@ def main():
     manifest = tomllib.loads(manifest_text)
     if manifest["format"] != 1:
         sys.exit(f"{sys.argv[0]}: manifest format {manifest['format']} is not supported")
+    if "encoder_gpu" in manifest["files"]:
+        sys.exit(f"{sys.argv[0]}: {manifest['id']} already names a GPU encoder")
     if manifest["id"].endswith("-int8"):
         sys.exit(f"{sys.argv[0]}: {manifest['id']} is already quantized")
 
@@ -60,6 +70,12 @@ def main():
                          extra_options={"EnableSubgraph": True})
         # Readable by whoever can read the graph (onnx creates it 0600).
         os.chmod(data, os.stat(os.path.join(dest, name)).st_mode & 0o777)
+    base, ext = os.path.splitext(files["encoder"])
+    encoder_gpu = f"{base}_fp16{ext}"
+    print(f"{encoder_gpu}: converting to fp16", flush=True)
+    fp16 = convert_float_to_float16(onnx.load(os.path.join(src, files["encoder"])),
+                                    keep_io_types=True)
+    onnx.save(fp16, os.path.join(dest, encoder_gpu))
     for name in (files["tokenizer"], manifest.get("license_file", "LICENSE")):
         shutil.copyfile(os.path.join(src, name), os.path.join(dest, name))
 
@@ -70,6 +86,10 @@ def main():
         return new
     text = replace("id", manifest["id"] + "-int8", manifest_text)
     text = replace("name", manifest["name"] + " (int8)", text)
+    text, n = re.subn(r'^(encoder = ".*")$', rf'\1\nencoder_gpu = "{encoder_gpu}"', text,
+                      count=1, flags=re.M)
+    if n != 1:
+        sys.exit(f"{sys.argv[0]}: cannot find encoder in the manifest")
     # Preferred over its source when no model is chosen.
     priority = f'priority = {manifest.get("priority", 0) + 1}'
     if "priority" in manifest:

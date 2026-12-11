@@ -8,10 +8,12 @@ that accepts text input.
 - **TeX mode:** type LaTeX commands and get Unicode as you go: `\alpha` → `α`,
   `\to` → `→`, `x^2` → `x²`. *Available with IBus.*
 - **Ink mode:** draw a formula with a stylus, a touchscreen or even a mouse,
-  and insert it as LaTeX, or as Unicode where possible. *Works with fcitx5
-  on wlroots compositors such as sway; in development elsewhere.*
+  and insert it as LaTeX, or as Unicode where possible. *Works with IBus
+  and fcitx5, on GNOME, KDE Plasma and wlroots compositors.*
 
-Recognition runs locally, on the CPU, with GPU and NPU backends planned.
+Recognition runs locally, on the CPU, and the encoder on the GPU when ONNX
+Runtime has the WebGPU provider (distribution builds do not yet); NPU
+backends are planned.
 Ink never leaves the machine.
 
 ## Status

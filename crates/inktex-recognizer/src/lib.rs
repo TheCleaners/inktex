@@ -108,6 +108,11 @@ impl Recognizer {
         self.backend.id()
     }
 
+    /// Where the model runs (for example "encoder on webgpu, decoder on cpu").
+    pub fn placement(&self) -> String {
+        self.backend.placement()
+    }
+
     pub fn model_id(&self) -> &str {
         &self.model_id
     }
