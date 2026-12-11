@@ -72,12 +72,16 @@ any one model:
 - `[render]`: optional overrides of the rendering rules.
 
 Unknown keys are errors, so a typo does not silently fall back to a
-default. TexTeller's manifest is `dist/models/texteller/model.toml`;
-`tools/fetch-texteller.sh` downloads the weights at a pinned revision,
-checks their hashes, and installs them with the manifest.
-`tools/quantize-model.py` derives an int8 model directory from any model
-directory (id suffixed `-int8`, priority raised by one), with the weights
-in external data files next to the graphs (see resident memory below).
+default. TexTeller's manifests are in `dist/models/` (`texteller`, fp32,
+and `texteller-int8`). `tools/quantize-model.py` derives an int8 model
+directory from any model directory (id suffixed `-int8`, priority raised
+by one), with the weights in external data files next to the graphs (see
+resident memory below) and an fp16 copy of the encoder for the GPU.
+TexTeller's int8 directory is published, converted once, at
+`TheCleaners/texteller-int8-onnx` on Hugging Face, so installing needs no
+Python. `tools/fetch-texteller.sh` downloads it (or with `--fp32`,
+TexTeller's original) at a pinned revision, checks every file's hash, and
+installs it with its manifest.
 
 ## TexTeller pipeline
 

@@ -146,22 +146,24 @@ The manifest names the architecture, the files, and the input size and
 normalization the model expects, and a priority: when no model is chosen,
 the installed model with the highest priority is used.
 .PP
-The TexTeller model (about 1.3\~GB, Apache\-2.0) is installed with
+The TexTeller model (Apache\-2.0) is installed with
 .B tools/fetch\-texteller.sh
 from the InkTeX source tree, which downloads it to
-.IR ~/.local/share/inktex/models/texteller .
+.IR ~/.local/share/inktex/models/texteller\-int8 :
+TexTeller converted to int8 (about 540\~MB), twice as fast on the CPU as
+the original, with an fp16 copy of the encoder for the GPU (see
+.BR GPU ).
+.B "tools/fetch\-texteller.sh \-\-fp32"
+installs the original fp32 model (about 1.3\~GB) to
+.IR \&.\|.\|./models/texteller
+instead; when both are installed, the int8 one is preferred.
 .B tools/quantize\-model.py
-makes an int8 variant of it next to it,
-.BR texteller\-int8 :
-about a third of the size, twice as fast on the CPU, and preferred when
-installed.
-Its weights are in external data files
+makes the int8 model from the fp32 one.
+The int8 weights are in external data files
 .RI ( name .onnx.data )
 next to the graph files the manifest names, which keeps the recognizer's
 resident memory close to their size.
-It also writes an fp16 copy of the encoder for the GPU (see
-.BR GPU ).
-It needs Python with the
+The quantize tool needs Python with the
 .B onnx
 and
 .B onnxruntime
@@ -226,13 +228,11 @@ The ONNX Runtime library in some distributions prints a few hundred
 lines to standard error when a model loads.
 They are harmless.
 .SH EXAMPLES
-Install the TexTeller model and its int8 variant, then recognize the
-sample ink:
+Install the TexTeller model, then recognize the sample ink:
 .PP
 .RS
 .EX
 tools/fetch\-texteller.sh
-tools/quantize\-model.py ~/.local/share/inktex/models/texteller
 inktex\-recognizer recognize tests/data/ink/*.json
 .EE
 .RE

@@ -71,17 +71,19 @@ installed IBus engines), enable the extension with
 The pad then works with any input source; for TeX mode, add InkTeX under
 Settings, Keyboard, Input Sources.
 
-To try recognition, fetch the TexTeller model (about 1.3 GB, Apache-2.0)
-and recognize the sample ink:
+To try recognition, fetch the TexTeller model (int8, about 540 MB,
+Apache-2.0) and recognize the sample ink:
 
 ```sh
 tools/fetch-texteller.sh    # installs to ~/.local/share/inktex/models
 cargo run --release -p inktex-recognizer -- recognize tests/data/ink/*.json
 ```
 
-`tools/quantize-model.py ~/.local/share/inktex/models/texteller` adds an
-int8 variant that is twice as fast on the CPU (it needs Python with the
-`onnx` and `onnxruntime` modules).
+The model is TexTeller converted to int8, with an fp16 encoder for the GPU,
+published at [TheCleaners/texteller-int8-onnx](https://huggingface.co/TheCleaners/texteller-int8-onnx).
+`tools/fetch-texteller.sh --fp32` installs TexTeller's original fp32 model
+(about 1.3 GB) instead, from which `tools/quantize-model.py` makes the
+int8 one.
 
 Contributors: see [AGENTS.md](AGENTS.md).
 

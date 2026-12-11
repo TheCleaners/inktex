@@ -1,0 +1,30 @@
+# TexTeller 3 (https://github.com/OleehyO/TexTeller), Apache-2.0.
+# int8, with an fp16 encoder for the GPU (tools/quantize-model.py), published at
+# https://huggingface.co/TheCleaners/texteller-int8-onnx. The weights are not
+# part of the InkTeX source; tools/fetch-texteller.sh
+# downloads them next to this manifest.
+format = 1
+id = "texteller-int8"
+name = "TexTeller 3 (int8)"
+priority = 1
+license = "Apache-2.0"
+architecture = "vision-encoder-decoder"
+block_kinds = ["expression"]
+
+[files]
+encoder = "encoder_model.onnx"
+encoder_gpu = "encoder_model_fp16.onnx"
+decoder = "decoder_model_merged.onnx"
+tokenizer = "tokenizer.json"
+
+[input]
+size = 448
+mean = 0.9545467
+std = 0.15394445
+
+[decoder]
+# The decoder starts from <s>; the decoder_start_token_id in the upstream
+# config (</s>) produces garbage.
+start_token = 0
+end_token = 2
+max_tokens = 512
