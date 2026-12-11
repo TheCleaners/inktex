@@ -23,6 +23,9 @@ def activate(app):
         entry = Gtk.Entry()
         entry.connect("changed", lambda e: print("TEXT", repr(e.get_text()), flush=True))
         win.set_child(entry)
+    # Maximized, like most windows people work in: whatever is not the pad
+    # is the application.
+    win.maximize()
     win.present()
     if not plain:
         entry.grab_focus()

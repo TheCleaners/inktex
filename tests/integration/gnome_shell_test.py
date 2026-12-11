@@ -99,6 +99,26 @@ def main():
     resized = session.drag("resize", 80, 40)
     checks.true(f"dragging the corner resizes the canvas: {moved} to {resized}",
                 near(resized, [moved[0], moved[1], moved[2] + 80, moved[3] + 40]))
+    # A quick drag ends away from the pad, before it can follow: the
+    # release still ends the drag, and the pad then stays where it is.
+    composing = last_text()
+    keys.type("\\al")
+    flung = session.drag("grip", 0, -150, steps=1)
+    checks.true(f"a quick drag moves the pad: {resized} to {flung}",
+                near(flung, [resized[0], resized[1] - 150, resized[2], resized[3]]))
+    cx, cy, cw, ch = flung
+    reported = len(log_lines("shell", "inktex-shell: geometry canvas "))
+    for i in range(10):
+        keys.move(cx + cw // 2 + 4 * i, cy + ch // 2 + 3 * i)
+    time.sleep(0.5)
+    if len(log_lines("shell", "inktex-shell: geometry canvas ")) > reported:
+        time.sleep(0.3)
+    checks.eq("after the release the pad no longer follows the pointer",
+              session.geometry("canvas"), flung)
+    keys.type("pha ")
+    probe.until(text_is(composing + "α "), "the command typed around the drag")
+    checks.eq("a command typed before a drag completes after it", last_text(), composing + "α ")
+    resized = flung
     with open(os.path.join(os.environ["XDG_STATE_HOME"], "inktex", "pad.json")) as f:
         saved = json.load(f)
     checks.true(f"the placement is remembered: {saved}",

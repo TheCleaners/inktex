@@ -54,6 +54,9 @@ const NO_PRESSURE = -1;
 
 const DEBUG = GLib.getenv('INKTEX_DEBUG') !== null;
 
+const BUTTONS = Clutter.ModifierType.BUTTON1_MASK | Clutter.ModifierType.BUTTON2_MASK |
+    Clutter.ModifierType.BUTTON3_MASK;
+
 function debug(message) {
     if (DEBUG)
         console.log(`inktex-shell: ${message}`);
@@ -255,9 +258,12 @@ class Pad {
         });
     }
 
-    // Moving and resizing: the stage's events are watched while the button
-    // is down, without a grab, which would take the keyboard from the
-    // application. Each motion asks inktex-pad for the placement it makes.
+    // Moving and resizing. Over an application window the pointer's events
+    // go to the application, so while the button is down a transparent
+    // shield covers the screen: every motion and the release reach the
+    // shell. It is chrome, like the pad, so the application keeps the
+    // keyboard (a grab would take it, ending what is being typed). Each
+    // motion asks inktex-pad for the placement it makes.
 
     _startDrag(kind, event) {
         if (!this._placement || this._drag)
@@ -268,16 +274,25 @@ class Pad {
             kind, x, y, m,
             from: this._placement,
             pending: Promise.resolve(),
+            shield: new St.Widget({
+                reactive: true,
+                x: 0, y: 0, width: global.stage.width, height: global.stage.height,
+            }),
             watch: global.stage.connect('captured-event', (_s, e) => this._dragEvent(e)),
         };
+        Main.layoutManager.addTopChrome(this._drag.shield);
         return Clutter.EVENT_STOP;
     }
 
     _dragEvent(event) {
         const drag = this._drag;
-        const type = event.type();
+        let type = event.type();
         if (type !== Clutter.EventType.MOTION && type !== Clutter.EventType.BUTTON_RELEASE)
             return Clutter.EVENT_PROPAGATE;
+        // A release the shell missed (before the shield was in place): the
+        // first motion without a button ends the drag.
+        if (type === Clutter.EventType.MOTION && !(event.get_state() & BUTTONS))
+            type = Clutter.EventType.BUTTON_RELEASE;
         const [x, y] = event.get_coords();
         const delta = [Math.round(x - drag.x), Math.round(y - drag.y)];
         const args = new GLib.Variant('(s(iiii)(ii)(ii)(ii))',
@@ -298,6 +313,7 @@ class Pad {
     _endDrag() {
         if (this._drag) {
             global.stage.disconnect(this._drag.watch);
+            this._drag.shield.destroy();
             this._drag = null;
         }
     }

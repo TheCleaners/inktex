@@ -260,15 +260,16 @@ class Session:
         inktest.wait_for(lambda: self.log_lines("shell", prefix), what=f"the position of {name}")
         return [int(v) for v in self.log_lines("shell", prefix)[-1].split()[3:]]
 
-    def drag(self, name, dx, dy):
-        """Drags the pad's `name` (grip, resize) by (dx, dy); returns where
-        the canvas is once inktex-pad has remembered the result."""
+    def drag(self, name, dx, dy, steps=10):
+        """Drags the pad's `name` (grip, resize) by (dx, dy) in `steps`
+        motions; returns where the canvas is once inktex-pad has remembered
+        the result."""
         x, y, w, h = self.geometry(name)
         saved = len(self.log_lines("ink", "inktex-pad: placement "))
         self.keys.move(x + w // 2, y + h // 2)
         self.keys.button(True)
-        for i in range(1, 11):
-            self.keys.move(x + w // 2 + i * dx // 10, y + h // 2 + i * dy // 10)
+        for i in range(1, steps + 1):
+            self.keys.move(x + w // 2 + i * dx // steps, y + h // 2 + i * dy // steps)
         self.keys.button(False)
         inktest.wait_for(lambda: len(self.log_lines("ink", "inktex-pad: placement ")) > saved,
                          what=f"the {name} drag remembered")

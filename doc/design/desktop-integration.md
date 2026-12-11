@@ -102,9 +102,12 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   each candidate's preview (`Ink1.Preview`) and shows it above the LaTeX,
   as the window pad does; the rendering is the core's.
 - **Moving and resizing:** the grip along the top moves the pad and the
-  corner at the bottom right resizes the canvas. While the button is down
-  the extension watches the stage's events rather than taking a grab, which
-  would take the keyboard from the application; each motion asks
+  corner at the bottom right resizes the canvas. Over an application
+  window the pointer's events go to the application, so while the button
+  is down a transparent shield of shell chrome covers the screen and the
+  extension sees every motion and the release. A grab would do the same
+  but take the keyboard from the application, ending a command being
+  typed. A motion with no button held also ends the drag. Each motion asks
   `inktex-pad --shell` for the resulting placement (`Ink1.Adjust`), and
   the release remembers it (`Ink1.Remember`). The rules (staying on the
   monitor, size limits) are the core's, shared with the layer-shell pad.
