@@ -32,3 +32,16 @@
   color: #aaaaaa;
   text-align: center;
 }
+
+.inktex-grip {
+  color: #aaaaaa;
+  height: 14px;
+}
+
+.inktex-resize {
+  color: #aaaaaa;
+  min-width: 24px;
+  min-height: 24px;
+  text-align: right;
+  padding-left: 4px;
+}

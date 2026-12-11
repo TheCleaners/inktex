@@ -284,6 +284,11 @@ if(BUILD_TESTING)
 
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
+    # Converting InkML and measuring with eval: no daemons, the stub backend.
+    add_test(NAME eval
+             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/tools/eval_test.py"
+                     $<TARGET_FILE:inktex-recognizer>)
+    set_tests_properties(eval PROPERTIES LABELS unit TIMEOUT 120)
     set(_it "${CMAKE_SOURCE_DIR}/tests/integration")
     add_test(NAME ibus_engine
              COMMAND "${Python3_EXECUTABLE}" "${_it}/ibus_engine_test.py"

@@ -15,6 +15,7 @@ crates/inktex-core/     platform-independent core (Rust; sync, no I/O)
   src/tex.rs            TeX mode state machine
   src/ink.rs            ink document model, layout and assembly stages
   src/preview.rs        LaTeX candidate → readable Unicode line (the pads show it)
+  src/placement.rs      the pad's position and size: limits, staying on screen
   src/render.rs         ink → grayscale image (what every backend sees)
   src/keysym.rs         X keysyms → core keys (IBus and fcitx5 both use them)
   src/session.rs        ink session: recognition requests, stale results, candidates
@@ -30,6 +31,7 @@ crates/inktex-pad/      drawing pad (GTK4, wlr-layer-shell)
   src/window.rs         the pad as a window or layer surface
   src/shell.rs          org.inktex.Ink1 for the GNOME Shell extension
   src/dbus.rs           Recognizer1 and Frontend1 clients
+  src/placement.rs      remembering where the pad was left
 crates/inktex-settings/ settings window (GTK4), edits the settings file
 crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)
   src/manifest.rs       model directories and model.toml
@@ -38,6 +40,7 @@ crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)
   src/backend.rs        Backend trait, stub backend
   src/onnx.rs           ONNX Runtime backend (only module that uses ort)
   src/service.rs        org.inktex.Recognizer1
+  src/eval.rs           measuring recognition: normalizing, token error rate
 frontends/fcitx5/       fcitx5 addon (C++20 over the C ABI) and its test
 frontends/gnome-shell/  GNOME Shell extension: the pad's drawing on GNOME;
                         prefs.js opens inktex-settings
@@ -52,7 +55,10 @@ tests/integration/      integration tests (Python + gi) and their helpers
   protocols/            Wayland protocol files the helpers need
 tests/data/ink/         labelled ink fixtures (ink file format)
 tests/capi/             the C ABI used from plain C
-tools/                  generators (symbol table), model fetch and quantize
+tests/tools/            tests of the tools (InkML conversion, eval)
+tests/data/inkml/       InkML samples written for the tests
+tools/                  generators (symbol table), model fetch and quantize,
+                        InkML conversion
 CMakeLists.txt          top-level build: Corrosion for Rust, CPack, CTest
 ```
 

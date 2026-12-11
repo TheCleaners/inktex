@@ -29,6 +29,7 @@ Usage: fcitx5_wayland_test.py sway|kwin <build dir with fcitx5/> <fcitx5 addon d
 """
 import ast
 import glob
+import json
 import os
 import select
 import subprocess
@@ -327,6 +328,44 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
                          f"the position of {name}")
         return [int(v) for v in line.split()[3:]]
     canvas = geometry("canvas")
+
+    # The grip moves the pad and the corner resizes its canvas; where it
+    # was left is remembered. Only on sway: headless KWin sends the pad no
+    # frame callbacks, so GTK never commits again after its first frame and
+    # no change to the layer surface reaches KWin (a real Plasma session
+    # does send them).
+    if compositor == "sway":
+        def drag(name, dx, dy):
+            gx, gy, gw, gh = geometry(name)
+            sx, sy = gx + gw // 2, gy + gh // 2
+            pad.forget()
+            keys.send(f"move {sx} {sy}")
+            keys.send("down")
+            for i in range(1, 11):
+                keys.send(f"move {sx + i * dx // 10} {sy + i * dy // 10}")
+            keys.send("up")
+            try:
+                pad.until(lambda line: line.startswith("inktex-pad: placement "), f"the {name} drag")
+            except TimeoutError:
+                print("pad output:", [line for line in pad.lines if "geometry" not in line],
+                      file=sys.stderr)
+                raise
+            return geometry("canvas")
+
+        def near(a, b):
+            return all(abs(x - y) <= 3 for x, y in zip(a, b))
+        moved = drag("grip", -50, -200)
+        checks.true(f"dragging the grip moves the pad: {canvas} to {moved}",
+                    near(moved, [canvas[0] - 50, canvas[1] - 200, canvas[2], canvas[3]]))
+        resized = drag("resize", 80, 40)
+        checks.true(f"dragging the corner resizes the canvas: {moved} to {resized}",
+                    near(resized, [moved[0], moved[1], moved[2] + 80, moved[3] + 40]))
+        with open(os.path.join(os.environ["XDG_STATE_HOME"], "inktex", "pad.json")) as f:
+            saved = json.load(f)
+        checks.true(f"the placement is remembered: {saved}",
+                    abs(saved["canvas_width"] - resized[2]) <= 3
+                    and abs(saved["canvas_height"] - resized[3]) <= 3)
+        canvas = resized
 
     # The entry keeps the keyboard while the pad is open.
     before = last_text()

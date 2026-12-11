@@ -209,6 +209,16 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
   GetState() -> (s status, s message, as candidates, aa(dd) strokes)
   Preview(as candidates) -> (as previews)
       each candidate as the pad shows it (inktex-core's preview)
+  Place((ii) area, (ii) chrome) -> (i left, i top, i width, i height)
+      where the pad was left, fitted to the monitor (area) given the size
+      of everything but the canvas (chrome); the default when nothing is
+      remembered (inktex-core's placement)
+  Adjust(s kind, (iiii) from, (ii) delta, (ii) area, (ii) chrome)
+      -> (i left, i top, i width, i height)
+      the placement a drag makes: kind is move (the grip) or resize (the
+      corner); not remembered
+  Remember(i left, i top, i width, i height)
+      remembers the placement ($XDG_STATE_HOME/inktex/pad.json)
   Close()                       the pad closed: the ink goes, the service exits
                                 (called without asking for an answer)
   signal Changed(s status, s message, as candidates, aa(dd) strokes)

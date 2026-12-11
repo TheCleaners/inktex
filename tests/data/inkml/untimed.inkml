@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ink xmlns="http://www.w3.org/2003/InkML">
+<!-- In the style of CROHME: x and y only, the label as TeX math. -->
+<annotation type="truth">$a+b$</annotation>
+<trace id="0">0 30, 10 0, 20 30</trace>
+<trace id="1">30 15, 50 15</trace>
+<trace id="2">40 5, 40 25</trace>
+<trace id="3">60 0, 60 30, 70 25, 60 20</trace>
+</ink>

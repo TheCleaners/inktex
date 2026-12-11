@@ -63,7 +63,8 @@ then works whatever the input method; for TeX mode, add InkTeX in
 To try the drawing pad with InkTeX installed for fcitx5 or IBus,
 and a model fetched as below, run `inktex-pad` (or `cargo run -p inktex-pad`)
 from a text field, draw, and click a candidate. Bind it to a shortcut to
-open it from anywhere. To collect your handwriting as test data, turn on
+open it from anywhere. Drag the grip along its top to move it and its
+bottom right corner to resize it; it remembers where you left it. To collect your handwriting as test data, turn on
 "Save formulas for testing" in InkTeX Settings (`inktex-settings`): the
 pad saves each formula you pick in `~/.local/share/inktex/recorded/` (see
 `inktex-pad(1)`). On GNOME, install InkTeX (GNOME lists only
@@ -90,6 +91,12 @@ published at [TheCleaners/texteller-int8-onnx](https://huggingface.co/TheCleaner
 `tools/fetch-texteller.sh --fp32` installs TexTeller's original fp32 model
 (about 1.3 GB) instead, from which `tools/quantize-model.py` makes the
 int8 one.
+
+To measure recognition on your own recordings (or any labelled ink),
+`inktex-recognizer eval ~/.local/share/inktex/recorded` reports how many
+come out right, the token error rate and the time per formula, and lists
+the misses. `tools/inkml-to-ink.py` converts public InkML datasets
+(MathWriting, CROHME) for it.
 
 Contributors: see [AGENTS.md](AGENTS.md).
 

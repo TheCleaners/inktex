@@ -9,6 +9,10 @@
 // `inktex-pad` asks for the pad through org.inktex.Shell1.Show, so the same
 // command opens it on every desktop.
 //
+// The grip along the top moves the pad and the corner at the bottom right
+// resizes its canvas; `inktex-pad --shell` applies the rules (staying on
+// the monitor, size limits) and remembers where the pad was left.
+//
 // A chosen formula goes to the InkTeX IBus engine when it is the input
 // source. Otherwise the extension inserts it through the shell's own input
 // method, as the on-screen keyboard does, so the pad works whatever the
@@ -98,6 +102,29 @@ class Pad {
             width: CANVAS_WIDTH,
             height: CANVAS_HEIGHT,
         });
+        // [left, top, canvas width, canvas height] on the monitor, once known.
+        this._placement = null;
+        this._drag = null;
+        this._grip = new St.BoxLayout({
+            name: 'grip',
+            style_class: 'inktex-grip',
+            reactive: true,
+            x_expand: true,
+        });
+        this._grip.add_child(new St.Icon({
+            icon_name: 'list-drag-handle-symbolic',
+            icon_size: 16,
+            x_expand: true,
+        }));
+        this._grip.connect('button-press-event', (_a, e) => this._startDrag('move', e));
+        this._resize = new St.Label({
+            name: 'resize',
+            style_class: 'inktex-resize',
+            text: '◢',
+            reactive: true,
+            y_align: Clutter.ActorAlign.END,
+        });
+        this._resize.connect('button-press-event', (_a, e) => this._startDrag('resize', e));
         this._canvas.connect('repaint', area => this._draw(area));
         this._canvas.connect('button-press-event', (_a, e) => this._press(e));
         this._canvas.connect('motion-event', (_a, e) => this._motion(e));
@@ -116,7 +143,9 @@ class Pad {
         tools.add_child(this._tool('edit-undo-symbolic', () => callInk('Undo').catch(e => this._failed(e))));
         tools.add_child(this._tool('edit-clear-all-symbolic', () => callInk('Clear').catch(e => this._failed(e))));
         tools.add_child(this._tool('window-close-symbolic', () => this.hide()));
+        tools.add_child(this._resize);
 
+        this.actor.add_child(this._grip);
         this.actor.add_child(this._canvas);
         this.actor.add_child(this._candidates);
         this.actor.add_child(tools);
@@ -158,6 +187,7 @@ class Pad {
     hide() {
         if (!this.actor.visible)
             return;
+        this._endDrag();
         this.actor.hide();
         if (this._signal) {
             Gio.DBus.session.signal_unsubscribe(this._signal);
@@ -171,26 +201,113 @@ class Pad {
         debug('hidden');
     }
 
-    /** Bottom centre of the primary monitor, above the windows. */
-    _place() {
+    /** The monitor's size, and the pad's size beyond its canvas. */
+    _measure() {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor)
+            return null;
+        const [, width] = this.actor.get_preferred_width(-1);
+        const [, height] = this.actor.get_preferred_height(width);
+        const chrome = [Math.ceil(width - this._canvas.width),
+            Math.ceil(height - this._canvas.height)];
+        return {monitor, area: [monitor.width, monitor.height], chrome};
+    }
+
+    /** Where the pad was left (or bottom centre), above the windows. */
+    _place() {
+        const m = this._measure();
+        if (!m)
             return;
+        if (this._placement) {
+            this._apply(this._placement);
+            return;
+        }
+        // Bottom centre at once; then where it was left, once known.
         const [, width] = this.actor.get_preferred_width(-1);
         const [, height] = this.actor.get_preferred_height(width);
         this.actor.set_position(
-            Math.floor(monitor.x + (monitor.width - width) / 2),
-            Math.floor(monitor.y + monitor.height - height));
-        if (DEBUG)
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => this._reportGeometry());
+            Math.floor(m.monitor.x + (m.monitor.width - width) / 2),
+            Math.floor(m.monitor.y + m.monitor.height - height));
+        callInk('Place', new GLib.Variant('((ii)(ii))', [m.area, m.chrome]), '(iiii)')
+            .then(reply => this._apply(reply.deepUnpack()))
+            .catch(e => debug(`no placement: ${e.message}`));
+    }
+
+    _apply(placement) {
+        const m = this._measure();
+        if (!m || !this.actor.visible)
+            return;
+        this._placement = placement;
+        const [left, top, width, height] = placement;
+        this._canvas.set_size(width, height);
+        this.actor.set_position(m.monitor.x + left, m.monitor.y + top);
+        this._reportSoon();
+    }
+
+    _reportSoon() {
+        if (!DEBUG)
+            return;
+        if (this._reportId)
+            GLib.source_remove(this._reportId);
+        this._reportId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
+            this._reportId = 0;
+            return this._reportGeometry();
+        });
+    }
+
+    // Moving and resizing: the stage's events are watched while the button
+    // is down, without a grab, which would take the keyboard from the
+    // application. Each motion asks inktex-pad for the placement it makes.
+
+    _startDrag(kind, event) {
+        if (!this._placement || this._drag)
+            return Clutter.EVENT_PROPAGATE;
+        const [x, y] = event.get_coords();
+        const m = this._measure();
+        this._drag = {
+            kind, x, y, m,
+            from: this._placement,
+            pending: Promise.resolve(),
+            watch: global.stage.connect('captured-event', (_s, e) => this._dragEvent(e)),
+        };
+        return Clutter.EVENT_STOP;
+    }
+
+    _dragEvent(event) {
+        const drag = this._drag;
+        const type = event.type();
+        if (type !== Clutter.EventType.MOTION && type !== Clutter.EventType.BUTTON_RELEASE)
+            return Clutter.EVENT_PROPAGATE;
+        const [x, y] = event.get_coords();
+        const delta = [Math.round(x - drag.x), Math.round(y - drag.y)];
+        const args = new GLib.Variant('(s(iiii)(ii)(ii)(ii))',
+            [drag.kind, drag.from, delta, drag.m.area, drag.m.chrome]);
+        drag.pending = drag.pending
+            .then(() => callInk('Adjust', args, '(iiii)'))
+            .then(reply => this._apply(reply.deepUnpack()))
+            .catch(e => debug(`cannot ${drag.kind}: ${e.message}`));
+        if (type === Clutter.EventType.BUTTON_RELEASE) {
+            drag.pending.then(() => callInk('Remember',
+                new GLib.Variant('(iiii)', this._placement)))
+                .catch(e => debug(`not remembered: ${e.message}`));
+            this._endDrag();
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    _endDrag() {
+        if (this._drag) {
+            global.stage.disconnect(this._drag.watch);
+            this._drag = null;
+        }
     }
 
     /** For tests: where the canvas and candidates are on the screen. */
     _reportGeometry() {
         if (!this.actor.visible)
             return GLib.SOURCE_REMOVE;
-        const actors = [['canvas', this._canvas],
-            ...this._candidates.get_children().map(b => [b.name, b])];
+        const actors = [['canvas', this._canvas], ['grip', this._grip],
+            ['resize', this._resize], ...this._candidates.get_children().map(b => [b.name, b])];
         for (const [name, actor] of actors) {
             const [x, y] = actor.get_transformed_position();
             const [w, h] = actor.get_transformed_size();
@@ -246,7 +363,7 @@ class Pad {
             child: candidateLabel('½', '\\frac{1}{2}'),
         }));
         debug(`status ${status} candidates ${JSON.stringify(candidates)}`);
-        this._place();
+        this._reportSoon();
     }
 
     async _choose(index) {

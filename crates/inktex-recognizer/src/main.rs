@@ -17,6 +17,8 @@ const USAGE: &str = "usage: inktex-recognizer COMMAND [OPTIONS] [FILE…]
 commands:
   recognize FILE…   recognize ink files (.json) or images (.png)
   bench FILE…       time recognition of each file
+  eval FILE|DIR…    measure accuracy and speed on labelled ink files
+                    (directories: every .json file in them)
   render FILE OUT   render an ink file to a PNG, as the model sees it
   models            list installed models
   backends          list backends in this build
@@ -27,6 +29,7 @@ options:
   --backend NAME    auto, onnxruntime or stub (default: auto)
   --threads N       inference threads (default: cores, at most 8)
   --max N           candidates per file (default: 5)
+  --all             eval: list every file, not only the misses
   --repeat N        bench: runs per file after a warm-up (default: 3)
   --idle-timeout S  serve: exit after S idle seconds, 0 = never (default: 300)
 ";
@@ -40,6 +43,7 @@ struct Options {
     max: usize,
     repeat: usize,
     idle_timeout: u64,
+    all: bool,
 }
 
 fn parse_args() -> Result<Option<Options>, Error> {
@@ -53,6 +57,7 @@ fn parse_args() -> Result<Option<Options>, Error> {
         max: 5,
         repeat: 3,
         idle_timeout: 300,
+        all: false,
     };
     let number = |flag: &str, v: Option<String>| -> Result<u64, Error> {
         v.as_deref()
@@ -86,6 +91,7 @@ fn parse_args() -> Result<Option<Options>, Error> {
             "--max" => o.max = number("--max", args.next())?.max(1) as usize,
             "--repeat" => o.repeat = number("--repeat", args.next())?.max(1) as usize,
             "--idle-timeout" => o.idle_timeout = number("--idle-timeout", args.next())?,
+            "--all" => o.all = true,
             s if s.starts_with('-') => return Err(Error::new(format!("unknown option {s}"))),
             s if o.command.is_empty() => o.command = s.to_owned(),
             s => o.files.push(PathBuf::from(s)),
@@ -119,6 +125,7 @@ fn run(o: &Options) -> Result<(), Error> {
     match o.command.as_str() {
         "recognize" => recognize(o),
         "bench" => bench(o),
+        "eval" => evaluate(o),
         "render" => render_file(o),
         "models" => {
             for m in manifest::discover() {
@@ -233,6 +240,127 @@ fn recognize(o: &Options) -> Result<(), Error> {
     } else {
         Ok(())
     }
+}
+
+/// The ink files named, directories searched for .json files, sorted.
+fn ink_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Error> {
+        let entries =
+            std::fs::read_dir(dir).map_err(|e| Error::new(format!("{}: {e}", dir.display())))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out)?;
+            } else if path.extension().is_some_and(|e| e == "json") {
+                out.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    for p in paths {
+        if p.is_dir() {
+            let mut found = Vec::new();
+            walk(p, &mut found)?;
+            found.sort();
+            out.extend(found);
+        } else {
+            out.push(p.clone());
+        }
+    }
+    Ok(out)
+}
+
+fn evaluate(o: &Options) -> Result<(), Error> {
+    use inktex_recognizer::eval::{Sample, summarize};
+    let files = ink_files(&o.files)?;
+    if files.is_empty() {
+        return Err(Error::new("no ink files given"));
+    }
+    let (model, gpu) = model(o)?;
+    let mut r = Recognizer::load(o.backend, model.as_ref(), o.threads, gpu)?;
+    let mut samples = Vec::new();
+    let mut unlabelled = 0;
+    let mut warmed = false;
+    for path in &files {
+        let input = read_input(path)?;
+        let Input::Ink(_, Some(label)) = &input else {
+            unlabelled += 1;
+            continue;
+        };
+        if !warmed {
+            // The first run sets up the runtime; it is not timed.
+            run_input(&mut r, &input, 1)?;
+            warmed = true;
+        }
+        let t = Instant::now();
+        let candidates = run_input(&mut r, &input, o.max)?;
+        let sample = Sample {
+            label: label.clone(),
+            candidates: candidates.into_iter().map(|c| c.latex).collect(),
+            millis: t.elapsed().as_secs_f64() * 1000.0,
+        };
+        let mark = if sample.exact() {
+            "ok"
+        } else if sample.normalized() {
+            "ok (normalized)"
+        } else if sample.in_candidates() {
+            "MISS (in candidates)"
+        } else {
+            "MISS"
+        };
+        if o.all || !sample.normalized() {
+            println!("{}	{mark}", path.display());
+            if !sample.exact() {
+                println!(
+                    "	wanted	{}
+	got	{}",
+                    sample.label,
+                    sample.best()
+                );
+            }
+        }
+        samples.push(sample);
+    }
+    let s = summarize(&samples);
+    let pct = |n: usize| {
+        if s.count == 0 {
+            0.0
+        } else {
+            100.0 * n as f64 / s.count as f64
+        }
+    };
+    println!();
+    println!(
+        "model {} ({}, {}), {} threads",
+        if r.model_id().is_empty() {
+            "-"
+        } else {
+            r.model_id()
+        },
+        r.backend_id(),
+        r.placement(),
+        o.threads
+    );
+    print!("{} labelled files", s.count);
+    if unlabelled > 0 {
+        print!(" ({unlabelled} without a label, skipped)");
+    }
+    println!();
+    let row = |name: &str, n: usize| println!("{name:<17}{n:>6}  {:5.1}%", pct(n));
+    row("exact", s.exact);
+    row("normalized", s.normalized);
+    row(&format!("in {} candidates", o.max), s.in_candidates);
+    println!(
+        "{:<25}{:5.1}%",
+        "token error rate",
+        100.0 * s.token_error_rate
+    );
+    println!(
+        "time per formula  mean {:.0} ms, median {:.0} ms, 90% within {:.0} ms",
+        s.mean_ms, s.median_ms, s.p90_ms
+    );
+    Ok(())
 }
 
 fn bench(o: &Options) -> Result<(), Error> {

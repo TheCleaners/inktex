@@ -1,0 +1,8 @@
+<ink xmlns="http://www.w3.org/2003/InkML">
+<!-- In the style of MathWriting: points carry x, y and a time in ms. -->
+<annotation type="label">x^2</annotation>
+<annotation type="normalizedLabel">x^{2}</annotation>
+<trace>0 0 0, 10 10 8, 20 20 16, 30 30 24</trace>
+<trace>30 0 200, 20 10 208, 10 20 216, 0 30 224</trace>
+<trace>35 -20 400, 40 -25 408, 45 -20 416, 35 -5 424, 45 -5 432</trace>
+</ink>

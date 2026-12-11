@@ -17,6 +17,7 @@ experiment yet. Each one is listed with how it will be settled.
 | Will distributions build ONNX Runtime with the WebGPU provider (Debian packages Dawn already)? Until one does, the GPU encoder needs a runtime from elsewhere | Whether users get the GPU without extra steps | Ask the ONNX Runtime packagers |
 | Which NPU runtimes support a split encoder (NPU) / decoder (CPU) setup on Linux? | NPU tier feasibility | Test on Intel and AMD NPU hardware |
 | Can the default model be trained without non-commercial data and still be good enough? | Licensing of the default install | Ablation without MathWriting |
+| Does moving and resizing the layer-shell pad work on KDE Plasma? The tests check it on sway only: headless KWin sends no frame callbacks, so the pad never redraws there | The pad on Plasma | Try in a Plasma session |
 | What is the iOS keyboard extension memory ceiling on current devices? | iOS ink mode | Device test, when iOS work starts |
 | How reliable is geometric layout analysis (line splits, alignment columns, matrix cells) on crude mouse input and dense e-ink writing? | Whether structured blocks need explicit user structure most of the time | Evaluation set with matrices, `aligned` and `cases` blocks |
 | Do open models (TexTeller and others) recognize whole matrices and multi-line blocks well enough to offer as a whole-block candidate? | Value of the whole-block fallback | Evaluate on structured samples |

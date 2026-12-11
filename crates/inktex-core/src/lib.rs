@@ -6,6 +6,7 @@
 
 pub mod ink;
 pub mod keysym;
+pub mod placement;
 pub mod preview;
 pub mod render;
 pub mod session;

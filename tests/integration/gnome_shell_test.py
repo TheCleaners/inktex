@@ -24,6 +24,7 @@ GI bindings.
 Usage: gnome_shell_test.py <inktex-ibus> <inktex-pad> <inktex-recognizer>
 """
 import ast
+import json
 import os
 import subprocess
 import sys
@@ -85,6 +86,28 @@ def main():
     keys.type("z")
     probe.until(text_is(before + "z"), "typing with the pad open")
     checks.eq("the pad leaves the keyboard with the application", last_text(), before + "z")
+
+    # The grip moves the pad and the corner resizes its canvas, through
+    # inktex-pad's rules, which remember the result; the entry keeps the
+    # keyboard throughout.
+    def near(a, b):
+        return all(abs(x - y) <= 3 for x, y in zip(a, b))
+    canvas = session.geometry("canvas")
+    moved = session.drag("grip", -120, -200)
+    checks.true(f"dragging the grip moves the pad: {canvas} to {moved}",
+                near(moved, [canvas[0] - 120, canvas[1] - 200, canvas[2], canvas[3]]))
+    resized = session.drag("resize", 80, 40)
+    checks.true(f"dragging the corner resizes the canvas: {moved} to {resized}",
+                near(resized, [moved[0], moved[1], moved[2] + 80, moved[3] + 40]))
+    with open(os.path.join(os.environ["XDG_STATE_HOME"], "inktex", "pad.json")) as f:
+        saved = json.load(f)
+    checks.true(f"the placement is remembered: {saved}",
+                (saved["canvas_width"], saved["canvas_height"]) == (resized[2], resized[3]))
+    before = last_text()
+    keys.type("y")
+    probe.until(text_is(before + "y"), "typing after moving the pad")
+    checks.eq("moving the pad leaves the keyboard with the application", last_text(),
+              before + "y")
 
     session.draw_stroke()
     checks.true("the drawn stroke is recognized", "\\\\stub{" in session.candidates_ready(1))

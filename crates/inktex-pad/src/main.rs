@@ -28,6 +28,7 @@ pub fn settings() -> inktex_config::Config {
 
 mod dbus;
 mod ink;
+mod placement;
 mod record;
 mod shell;
 mod window;

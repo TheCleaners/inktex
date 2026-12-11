@@ -6,6 +6,7 @@
 
 use gtk4::glib;
 use inktex_core::ink::Point;
+use inktex_core::placement::Placement;
 use zbus::message::Type;
 use zbus::{Connection, Message};
 
@@ -118,6 +119,15 @@ enum Flow {
 }
 
 type StrokePoints = Vec<(f64, f64, f64, f64)>;
+/// `Adjust`'s arguments: "move" or "resize", the placement the drag
+/// started from, the drag so far, the area and the chrome.
+type Adjust = (
+    String,
+    (i32, i32, i32, i32),
+    (i32, i32),
+    (i32, i32),
+    (i32, i32),
+);
 
 async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
     let header = msg.header();
@@ -192,6 +202,58 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
                     let _ = reply(&conn, &msg.header(), &answer).await;
                 });
                 Ok(())
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
+        // Placement: the extension measures, the rules are here.
+        "Place" => match body.deserialize::<((i32, i32), (i32, i32))>() {
+            Ok((area, chrome)) => {
+                let p = crate::placement::load(area, chrome);
+                reply(
+                    conn,
+                    &header,
+                    &(p.left, p.top, p.canvas_width, p.canvas_height),
+                )
+                .await
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
+        "Adjust" => match body.deserialize::<Adjust>() {
+            Ok((kind, (left, top, canvas_width, canvas_height), (dx, dy), area, chrome)) => {
+                let from = Placement {
+                    left,
+                    top,
+                    canvas_width,
+                    canvas_height,
+                };
+                let p = match kind.as_str() {
+                    "move" => Some(from.moved(dx, dy, area, chrome)),
+                    "resize" => Some(from.resized(dx, dy, area, chrome)),
+                    _ => None,
+                };
+                match p {
+                    Some(p) => {
+                        reply(
+                            conn,
+                            &header,
+                            &(p.left, p.top, p.canvas_width, p.canvas_height),
+                        )
+                        .await
+                    }
+                    None => invalid(conn, &header, format!("no adjustment {kind:?}")).await,
+                }
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
+        "Remember" => match body.deserialize::<(i32, i32, i32, i32)>() {
+            Ok((left, top, canvas_width, canvas_height)) => {
+                crate::placement::save(Placement {
+                    left,
+                    top,
+                    canvas_width,
+                    canvas_height,
+                });
+                reply(conn, &header, &()).await
             }
             Err(e) => invalid(conn, &header, e).await,
         },

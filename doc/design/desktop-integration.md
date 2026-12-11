@@ -101,6 +101,13 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
 - **Candidate previews:** the extension asks `inktex-pad --shell` for
   each candidate's preview (`Ink1.Preview`) and shows it above the LaTeX,
   as the window pad does; the rendering is the core's.
+- **Moving and resizing:** the grip along the top moves the pad and the
+  corner at the bottom right resizes the canvas. While the button is down
+  the extension watches the stage's events rather than taking a grab, which
+  would take the keyboard from the application; each motion asks
+  `inktex-pad --shell` for the resulting placement (`Ink1.Adjust`), and
+  the release remembers it (`Ink1.Remember`). The rules (staying on the
+  monitor, size limits) are the core's, shared with the layer-shell pad.
 - **Settings:** the extension's settings button (`prefs.js`, run by GNOME's
   preferences host) starts InkTeX Settings (`inktex-settings`) through its
   desktop entry and closes; the settings themselves are not repeated in the

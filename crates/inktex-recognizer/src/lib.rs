@@ -5,6 +5,7 @@
 
 pub mod backend;
 pub mod detok;
+pub mod eval;
 pub mod manifest;
 #[cfg(feature = "onnxruntime")]
 pub mod onnx;

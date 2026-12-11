@@ -61,6 +61,29 @@ over the timed runs; memory that keeps growing with
 .B \-\-repeat
 points to a leak.
 .TP
+.BI eval " file\fR|\fPdir .\|.\|."
+Measure recognition on labelled ink files (directories: every
+.I .json
+file in them).
+Lists each file the best candidate gets wrong, with what was wanted and
+what came out
+.RB ( \-\-all :
+every file), then a summary: exact matches; matches after normalizing
+(spacing, sizing commands such as
+.BR \eleft ,
+and braces around a single superscript or subscript, so
+.B x^2
+matches
+.BR x^{2} );
+the label among the candidates; the token error rate (edits between the
+normalized token sequences, over the labels' length); and the time per
+formula.
+Files without a label are skipped.
+The exit status does not depend on the results.
+.B tools/inkml\-to\-ink.py
+in the InkTeX source tree converts InkML (MathWriting, CROHME) to ink
+files, so public datasets can be measured too.
+.TP
 .BI render " ink output"
 Render an ink file to a PNG the way the recognizer sees it, using the
 model's rendering settings when
@@ -106,6 +129,11 @@ The default is the number of cores, at most 8.
 .TP
 .BI \-\-max " n"
 Candidates to return per formula (default 5).
+.TP
+.B \-\-all
+For
+.BR eval :
+list every file, not only those the best candidate gets wrong.
 .TP
 .BI \-\-repeat " n"
 Timed runs per file for

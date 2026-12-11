@@ -260,6 +260,24 @@ class Session:
         inktest.wait_for(lambda: self.log_lines("shell", prefix), what=f"the position of {name}")
         return [int(v) for v in self.log_lines("shell", prefix)[-1].split()[3:]]
 
+    def drag(self, name, dx, dy):
+        """Drags the pad's `name` (grip, resize) by (dx, dy); returns where
+        the canvas is once inktex-pad has remembered the result."""
+        x, y, w, h = self.geometry(name)
+        saved = len(self.log_lines("ink", "inktex-pad: placement "))
+        self.keys.move(x + w // 2, y + h // 2)
+        self.keys.button(True)
+        for i in range(1, 11):
+            self.keys.move(x + w // 2 + i * dx // 10, y + h // 2 + i * dy // 10)
+        self.keys.button(False)
+        inktest.wait_for(lambda: len(self.log_lines("ink", "inktex-pad: placement ")) > saved,
+                         what=f"the {name} drag remembered")
+        reported = len(self.log_lines("shell", "inktex-shell: geometry canvas "))
+        inktest.wait_for(
+            lambda: len(self.log_lines("shell", "inktex-shell: geometry canvas ")) > reported,
+            what="the canvas reported again")
+        return self.geometry("canvas")
+
     def draw_stroke(self):
         """One stroke, a diagonal across the middle of the canvas."""
         x, y, w, h = self.geometry("canvas")
@@ -274,10 +292,20 @@ class Session:
                          what="the stroke")
 
     def candidates_ready(self, count):
-        """Waits until candidates have been shown `count` times."""
+        """Waits until candidates have been shown `count` times, and laid
+        out: the extension reports their geometry after the next layout
+        (a click on a button added a moment before can miss it)."""
         inktest.wait_for(
             lambda: len(self.log_lines("shell", "inktex-shell: status ready")) >= count,
             timeout=30, what="candidates")
+
+        def laid_out():
+            with open(self.logs["shell"]) as f:
+                lines = f.read().splitlines()
+            ready = max(i for i, line in enumerate(lines)
+                        if "inktex-shell: status ready" in line)
+            return any("inktex-shell: geometry candidate0 " in line for line in lines[ready:])
+        inktest.wait_for(laid_out, what="the candidates laid out")
         return self.log_lines("shell", "inktex-shell: status ready")[-1]
 
     def click(self, name):

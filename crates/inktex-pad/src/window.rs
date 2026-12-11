@@ -1,6 +1,11 @@
 //! The pad as a window: a layer surface where the compositor has
 //! wlr-layer-shell (KDE Plasma, wlroots), so the application keeps typing
 //! focus while the user draws; an ordinary window elsewhere.
+//!
+//! As a layer surface the pad has no title bar: its grip (the bar along
+//! the top) moves it and the corner at the bottom right resizes the
+//! canvas. Where it was left is remembered (`placement.rs`). An ordinary
+//! window is moved and resized by the desktop.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,13 +16,11 @@ use gtk::{gdk, glib};
 use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use inktex_core::ink::Point;
+use inktex_core::placement::{DEFAULT_CANVAS, Placement};
 use inktex_core::session::Status;
 
 use crate::debug_enabled;
 use crate::ink::{self, SharedInk};
-
-const CANVAS_WIDTH: i32 = 640;
-const CANVAS_HEIGHT: i32 = 220;
 
 struct Pad {
     ink: SharedInk,
@@ -31,29 +34,34 @@ struct Pad {
     candidates: gtk::Box,
     status: gtk::Label,
     layer_shell: bool,
+    /// Where the layer surface is, once mapped.
+    placement: Option<Placement>,
 }
 
 type Shared = Rc<RefCell<Pad>>;
 
 pub fn build(app: &gtk::Application) {
+    let layer_shell = gtk4_layer_shell::is_supported();
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("InkTeX")
-        .resizable(false)
+        .resizable(!layer_shell)
         .build();
-    let layer_shell = gtk4_layer_shell::is_supported();
     if layer_shell {
         window.init_layer_shell();
         window.set_layer(Layer::Overlay);
         window.set_namespace(Some("inktex-pad"));
+        // Bottom centre until mapped; then where it was left.
         window.set_anchor(Edge::Bottom, true);
         // Never take the keyboard: the application keeps typing focus.
         window.set_keyboard_mode(KeyboardMode::None);
     }
 
     let canvas = gtk::DrawingArea::builder()
-        .content_width(CANVAS_WIDTH)
-        .content_height(CANVAS_HEIGHT)
+        .content_width(DEFAULT_CANVAS.0)
+        .content_height(DEFAULT_CANVAS.1)
+        .hexpand(true)
+        .vexpand(true)
         .can_focus(false)
         .build();
     let candidates = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -66,7 +74,15 @@ pub fn build(app: &gtk::Application) {
     tools.append(&undo);
     tools.append(&clear);
     tools.append(&close);
+    let grip = handle("grip");
+    let resize = handle("resize");
+    if layer_shell {
+        tools.append(&resize);
+    }
     let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    if layer_shell {
+        content.append(&grip);
+    }
     for (w, margin) in [
         (candidates.upcast_ref::<gtk::Widget>(), 6),
         (tools.upcast_ref(), 6),
@@ -78,7 +94,7 @@ pub fn build(app: &gtk::Application) {
     // A frame, so the white canvas stands out from what is behind the pad.
     let frame = gtk::Frame::builder()
         .child(&canvas)
-        .margin_top(6)
+        .margin_top(if layer_shell { 0 } else { 6 })
         .margin_start(6)
         .margin_end(6)
         .build();
@@ -98,7 +114,12 @@ pub fn build(app: &gtk::Application) {
         candidates,
         status,
         layer_shell,
+        placement: None,
     }));
+    if layer_shell {
+        drag_handle(&pad, &grip, Placement::moved);
+        drag_handle(&pad, &resize, Placement::resized);
+    }
 
     {
         let pad = pad.clone();
@@ -165,7 +186,10 @@ pub fn build(app: &gtk::Application) {
         let pad = pad.clone();
         window.connect_map(move |_| {
             let pad = pad.clone();
-            glib::timeout_add_local_once(Duration::from_millis(100), move || report_geometry(&pad));
+            glib::timeout_add_local_once(Duration::from_millis(100), move || {
+                place(&pad);
+                report_geometry(&pad);
+            });
         });
     }
     refresh(&pad);
@@ -191,6 +215,121 @@ fn candidate_label(latex: &str, shown: &str) -> gtk::Box {
         content.append(&small);
     }
     content
+}
+
+/// A handle the pointer drags: the grip along the top, or the resize
+/// corner.
+fn handle(name: &str) -> gtk::Widget {
+    let w: gtk::Widget = if name == "grip" {
+        let bar = gtk::Box::builder().hexpand(true).height_request(18).build();
+        let image = gtk::Image::from_icon_name("list-drag-handle-symbolic");
+        image.set_hexpand(true);
+        bar.append(&image);
+        bar.set_tooltip_text(Some("Move"));
+        bar.set_cursor_from_name(Some("move"));
+        bar.upcast()
+    } else {
+        // Big enough to hit with a pen, whatever the font.
+        let corner = gtk::Label::builder()
+            .label("◢")
+            .valign(gtk::Align::End)
+            .xalign(1.0)
+            .yalign(1.0)
+            .width_request(24)
+            .height_request(24)
+            .margin_start(6)
+            .tooltip_text("Resize")
+            .build();
+        corner.add_css_class("dim-label");
+        corner.set_cursor_from_name(Some("se-resize"));
+        corner.upcast()
+    };
+    w.set_widget_name(name);
+    w
+}
+
+/// The area the pad lives in (its monitor) and the size of what is not
+/// canvas, once laid out.
+fn area_and_chrome(p: &Pad) -> Option<((i32, i32), (i32, i32))> {
+    let surface = p.window.surface()?;
+    let monitor = WidgetExt::display(&p.window).monitor_at_surface(&surface)?;
+    let mon = monitor.geometry();
+    let (ww, wh) = (p.window.width(), p.window.height());
+    let (cw, ch) = (p.canvas.width(), p.canvas.height());
+    if ww == 0 || cw == 0 {
+        return None;
+    }
+    Some(((mon.width(), mon.height()), (ww - cw, wh - ch)))
+}
+
+/// Puts the layer surface where `placement` says.
+fn apply(p: &Pad, placement: Placement) {
+    p.window.set_anchor(Edge::Bottom, false);
+    p.window.set_anchor(Edge::Top, true);
+    p.window.set_anchor(Edge::Left, true);
+    p.window.set_margin(Edge::Left, placement.left);
+    p.window.set_margin(Edge::Top, placement.top);
+    p.canvas.set_content_width(placement.canvas_width);
+    p.canvas.set_content_height(placement.canvas_height);
+}
+
+/// Once mapped: the remembered placement, fitted to this monitor.
+fn place(pad: &Shared) {
+    let mut p = pad.borrow_mut();
+    if !p.layer_shell || p.placement.is_some() {
+        return;
+    }
+    let Some((area, chrome)) = area_and_chrome(&p) else {
+        return;
+    };
+    let placement = crate::placement::load(area, chrome);
+    debug!("placed in {area:?} chrome {chrome:?}: {placement:?}");
+    apply(&p, placement);
+    p.placement = Some(placement);
+}
+
+/// A placement change by a drag: `Placement::moved` or `Placement::resized`.
+type Change = fn(Placement, i32, i32, (i32, i32), (i32, i32)) -> Placement;
+
+/// Dragging `widget` changes the placement with `change` (move or
+/// resize), live, and remembers the result when the drag ends.
+///
+/// The drag's offset is in the widget's coordinates, which move with the
+/// pad: the pointer's real motion is the offset plus how far the pad has
+/// moved since, so each update applies the offset to where the pad is now.
+fn drag_handle(pad: &Shared, widget: &gtk::Widget, change: Change) {
+    let drag = gtk::GestureDrag::new();
+    {
+        let name = widget.widget_name();
+        drag.connect_drag_begin(move |_, x, y| debug!("{name} drag at {x:.0} {y:.0}"));
+    }
+    {
+        let pad = pad.clone();
+        drag.connect_drag_update(move |_, dx, dy| {
+            place(&pad);
+            let mut p = pad.borrow_mut();
+            let (Some(now), Some((area, chrome))) = (p.placement, area_and_chrome(&p)) else {
+                return;
+            };
+            let next = change(now, dx.round() as i32, dy.round() as i32, area, chrome);
+            if next != now {
+                apply(&p, next);
+                p.placement = Some(next);
+            }
+        });
+    }
+    {
+        let pad = pad.clone();
+        drag.connect_drag_end(move |_, _, _| {
+            let p = pad.borrow();
+            if let Some(placement) = p.placement {
+                crate::placement::save(placement);
+            }
+            let pad = pad.clone();
+            glib::timeout_add_local_once(Duration::from_millis(100), move || report_geometry(&pad));
+        });
+    }
+    widget.add_controller(drag);
 }
 
 fn tool_button(icon: &str, tooltip: &str) -> gtk::Button {
@@ -310,15 +449,32 @@ fn choose(pad: &Shared, index: usize) {
     });
 }
 
+/// The descendant of `root` named `name`.
+fn find(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+    if root.widget_name() == name {
+        return Some(root.clone());
+    }
+    let mut child = root.first_child();
+    while let Some(c) = child {
+        if let Some(found) = find(&c, name) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
 /// For tests: where the canvas and candidate buttons are on the output,
 /// so a virtual pointer can draw and click. Only with INKTEX_DEBUG, and
-/// only for layer-shell pads, whose position follows from their anchor.
+/// only for layer-shell pads, whose position follows from their placement.
 fn report_geometry(pad: &Shared) {
     if !debug_enabled() {
         return;
     }
+    // Placed first: a layer surface's position is its placement.
+    place(pad);
     let p = pad.borrow();
-    if !p.layer_shell {
+    if !p.layer_shell || p.placement.is_none() {
         return;
     }
     let window = p.window.clone();
@@ -329,15 +485,25 @@ fn report_geometry(pad: &Shared) {
         return;
     };
     let mon = monitor.geometry();
-    // Anchored to the bottom edge only: centered horizontally.
     let (ww, wh) = (window.width(), window.height());
     if ww == 0 || wh == 0 || p.canvas.width() == 0 {
         return; // not laid out yet; refresh reports again
     }
-    let ox = mon.x() + (mon.width() - ww) / 2;
-    let oy = mon.y() + mon.height() - wh;
+    // Placed at its margins once mapped; until then, bottom centre.
+    let (ox, oy) = match p.placement {
+        Some(pl) => (mon.x() + pl.left, mon.y() + pl.top),
+        None => (
+            mon.x() + (mon.width() - ww) / 2,
+            mon.y() + mon.height() - wh,
+        ),
+    };
     let mut widgets: Vec<(String, gtk::Widget)> =
         vec![("canvas".into(), p.canvas.clone().upcast())];
+    for name in ["grip", "resize"] {
+        if let Some(w) = find(window.upcast_ref(), name) {
+            widgets.push((name.into(), w));
+        }
+    }
     let mut child = p.candidates.first_child();
     while let Some(c) = child {
         widgets.push((c.widget_name().to_string(), c.clone()));
