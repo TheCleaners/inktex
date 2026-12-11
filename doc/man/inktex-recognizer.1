@@ -153,6 +153,10 @@ makes an int8 variant of it next to it,
 .BR texteller\-int8 :
 about a third of the size, twice as fast on the CPU, and preferred when
 installed.
+Its weights are in external data files
+.RI ( name .onnx.data )
+next to the graph files the manifest names, which keeps the recognizer's
+resident memory close to their size.
 It needs Python with the
 .B onnx
 and

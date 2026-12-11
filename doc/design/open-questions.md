@@ -6,7 +6,7 @@ experiment yet. Each one is listed with how it will be settled.
 | Question | Why it matters | How to settle |
 |---|---|---|
 | How fast is TexTeller on the GPU (fp16 through Vulkan or WebGPU)? On the CPU, int8 takes about 0.45 s for a 30-token formula and 0.27 s for a short one. | Whether a GPU tier is worth its packaging cost for TexTeller | `inktex-recognizer bench` once a GPU backend exists |
-| Why does the int8 TexTeller (0.37 GB of files) take about 760 MB resident, plus a fixed 68 MB arena after the first recognitions? Prepacked weight copies and the CPU memory arena are suspects. | Memory on small machines; the service idles out, but holds this while active | Compare with prepacking and the arena disabled (session options) |
+| Should the recognizer service run with a fixed `malloc` mmap threshold (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`)? It returns about 100 MB of heap the C library keeps after recognitions (int8 TexTeller: ~450 MB resident down to ~360 MB), but each large tensor then costs an `mmap` and fresh pages. | Memory on small machines; the service idles out, but holds this while active | Timing over many runs on a quiet machine, and on a slow one |
 | Does int8 quantization cost TexTeller accuracy on real ink? | Whether the int8 variant can be the default | Evaluation set, fp32 against int8 |
 | How well does TexTeller read real pen, touch and mouse ink, beyond the synthetic fixtures in `tests/data/ink`? | Whether the rendering rules (fixed ink height and stroke width) suit the model | Evaluation set; compare rendering settings |
 | Can an own 20–40M model come close to TexTeller's accuracy on mouse-drawn input? | The CPU default depends on it | Train, then evaluate on the InkTeX evaluation set |

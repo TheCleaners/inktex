@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use inktex_core::render::GrayImage;
 use ndarray::{Array, Array2, Axis, IxDyn};
+use ort::ep;
 use ort::session::{Session, SessionInputValue, builder::GraphOptimizationLevel};
 use ort::value::{DynValue, Tensor};
 
@@ -46,6 +47,11 @@ impl OnnxBackend {
                 .with_optimization_level(GraphOptimizationLevel::Level3)
                 .map_err(builder_err)?
                 .with_intra_threads(threads)
+                .map_err(builder_err)?
+                // The CPU arena grows in power-of-two chunks and never
+                // shrinks: it holds about a third of the int8 model's
+                // resident memory, and recognition is no faster with it.
+                .with_execution_providers([ep::CPU::default().with_arena_allocator(false).build()])
                 .map_err(builder_err)?
                 .commit_from_file(&path)
                 .map_err(|e| Error::new(format!("{}: {e}", path.display())))

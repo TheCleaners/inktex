@@ -73,7 +73,8 @@ default. TexTeller's manifest is `dist/models/texteller/model.toml`;
 `tools/fetch-texteller.sh` downloads the weights at a pinned revision,
 checks their hashes, and installs them with the manifest.
 `tools/quantize-model.py` derives an int8 model directory from any model
-directory (id suffixed `-int8`, priority raised by one).
+directory (id suffixed `-int8`, priority raised by one), with the weights
+in external data files next to the graphs (see resident memory below).
 
 ## TexTeller pipeline
 
@@ -116,7 +117,37 @@ directory (id suffixed `-int8`, priority raised by one).
   encoding keeps scaling with threads. A short formula (7 tokens) takes
   about 270 ms with int8. The int8 model gives the same results on the test
   fixtures; its accuracy on real ink needs the evaluation set.
-  `inktex-recognizer bench` prints this breakdown. Loading the model
+  `inktex-recognizer bench` prints this breakdown, with the load time and
+  the resident memory.
+- **Resident memory** (int8, after recognitions):
+
+  | Weights stored | CPU arena | Resident |
+  |---|---|---|
+  | inside the graph files | on | ~830 MB |
+  | inside the graph files | off | ~630 MB |
+  | external data files | on | ~590 MB |
+  | external data files | off (the recognizer's setting) | ~450 MB |
+
+  - ONNX Runtime's CPU arena grows in power-of-two chunks and never gives
+    memory back. The recognizer turns it off; recognition is no slower
+    without it.
+  - When the weights are inside a graph file, ONNX Runtime parses them
+    with the graph and copies them into its tensors. The parsed copy is
+    freed, but the C library keeps most of that heap. With the weights in
+    an external data file (`NAME.onnx.data`, which ONNX Runtime finds next
+    to the graph) they are read straight into the tensors.
+    `tools/quantize-model.py` writes the int8 model that way; the manifest
+    still names only the graph files.
+  - Prepacking (weights copied into the layout the matrix kernels want)
+    costs about 50 MB at load, but turning it off makes recognition about a
+    fifth slower, so it stays on. The memory pattern planner, the thread
+    count, and loading from memory instead of a path make no real
+    difference.
+  - The remaining ~100 MB over the weights is heap the C library keeps
+    after recognitions. A fixed `malloc` mmap threshold of 1 MB
+    (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576`) returns it, at
+    a small cost in speed.
+  - fp32 takes about 2.1 GB resident with the arena off (2.3 GB with it).
 
 ## Own model
 

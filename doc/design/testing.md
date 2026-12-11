@@ -51,7 +51,7 @@ Tests run locally with CTest; there is no CI. They fall into two suites:
     including with null handles.
   - Growth over time: `inktex-recognizer bench --repeat N` reports resident
     memory after warm-up and its change after N recognitions. Growth that
-    keeps rising with N is a leak; a fixed step is arena warm-up. `perf`
+    keeps rising with N is a leak; a fixed step is allocator warm-up. `perf`
     and Valgrind's `massif` take it from there.
 - **Formal models:** concurrent protocols are specified in TLA+ in
   `doc/formal/` and checked with TLC (`tools/check-models.sh`, or

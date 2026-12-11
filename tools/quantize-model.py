@@ -4,6 +4,10 @@
 Weights of MatMul and Gemm nodes (including those inside the merged
 decoder's If branches) are quantized to int8 with ONNX Runtime's dynamic
 quantization; activations stay float and are quantized per call. The
+weights go to a separate file next to each graph (ONNX external data,
+NAME.onnx.data): ONNX Runtime then reads them straight into its tensors
+instead of parsing them out of the graph, which keeps the recognizer's
+resident memory close to the size of the weights. The
 result is a new model directory whose manifest has "-int8" appended to its
 id and a higher priority, so it is preferred when no model is chosen; the
 tokenizer and license are copied.
@@ -45,10 +49,17 @@ def main():
     for key in ("encoder", "decoder"):
         name = files[key]
         print(f"{name}: quantizing", flush=True)
+        # onnx appends to an existing external data file.
+        data = os.path.join(dest, name + ".data")
+        if os.path.exists(data):
+            os.remove(data)
         quantize_dynamic(os.path.join(src, name), os.path.join(dest, name),
                          weight_type=QuantType.QInt8,
                          op_types_to_quantize=["MatMul", "Gemm"],
+                         use_external_data_format=True,
                          extra_options={"EnableSubgraph": True})
+        # Readable by whoever can read the graph (onnx creates it 0600).
+        os.chmod(data, os.stat(os.path.join(dest, name)).st_mode & 0o777)
     for name in (files["tokenizer"], manifest.get("license_file", "LICENSE")):
         shutil.copyfile(os.path.join(src, name), os.path.join(dest, name))
 
