@@ -27,6 +27,12 @@ registers its component, and serves the
 engine until the daemon exits. Select the engine with
 .BR "ibus engine inktex" .
 This needs no installation.
+.PP
+Either way it also serves the drawing pad
+.RB ( inktex\-pad (1))
+on the session bus, as
+.BR org.inktex.Frontend :
+formulas chosen on the pad are inserted through it.
 .SH OPTIONS
 .TP
 .B \-\-ibus
@@ -74,5 +80,6 @@ ibus engine inktex
 .RE
 .SH SEE ALSO
 .BR inktex (7),
+.BR inktex\-pad (1),
 .BR ibus (1),
 .BR ibus\-daemon (1)

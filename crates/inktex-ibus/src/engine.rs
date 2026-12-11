@@ -4,6 +4,7 @@ use inktex_core::{Key, Modifiers, TexMode};
 use zbus::object_server::{ObjectServer, SignalEmitter};
 use zbus::{OwnedObjectPath, OwnedVariant, fdo, interface};
 
+use crate::frontend::{Context, SharedFocus};
 use crate::{ENGINE_NAME, keys, wire};
 
 /// `IBusPreeditFocusMode`: the client commits a visible preedit when focus
@@ -11,9 +12,15 @@ use crate::{ENGINE_NAME, keys, wire};
 const PREEDIT_COMMIT: u32 = 1;
 
 /// `org.freedesktop.IBus.Factory`: makes one engine per input context.
-#[derive(Default)]
 pub struct Factory {
     next_id: u32,
+    focus: SharedFocus,
+}
+
+impl Factory {
+    pub fn new(focus: SharedFocus) -> Factory {
+        Factory { next_id: 0, focus }
+    }
 }
 
 #[interface(name = "org.freedesktop.IBus.Factory")]
@@ -28,9 +35,17 @@ impl Factory {
         }
         self.next_id += 1;
         let path = format!("/org/freedesktop/IBus/Engine/{}", self.next_id);
-        server.at(path.as_str(), Engine::default()).await?;
         server
-            .at(path.as_str(), Service { path: path.clone() })
+            .at(path.as_str(), Engine::new(path.clone(), self.focus.clone()))
+            .await?;
+        server
+            .at(
+                path.as_str(),
+                Service {
+                    path: path.clone(),
+                    focus: self.focus.clone(),
+                },
+            )
             .await?;
         crate::debug(format_args!("created {path}"));
         OwnedObjectPath::try_from(path).map_err(|e| fdo::Error::Failed(e.to_string()))
@@ -40,12 +55,17 @@ impl Factory {
 /// `org.freedesktop.IBus.Service`: the daemon destroys engines through it.
 pub struct Service {
     path: String,
+    focus: SharedFocus,
 }
 
 #[interface(name = "org.freedesktop.IBus.Service")]
 impl Service {
     async fn destroy(&self, #[zbus(object_server)] server: &ObjectServer) -> fdo::Result<()> {
         crate::debug(format_args!("destroying {}", self.path));
+        self.focus
+            .lock()
+            .expect("focus lock")
+            .engine_destroyed(&self.path);
         server.remove::<Engine, _>(self.path.as_str()).await?;
         server.remove::<Service, _>(self.path.as_str()).await?;
         Ok(())
@@ -53,8 +73,10 @@ impl Service {
 }
 
 /// `org.freedesktop.IBus.Engine`: TeX mode for one input context.
-#[derive(Default)]
 pub struct Engine {
+    /// This engine's object path, which names it to the pad's service.
+    path: String,
+    focus: SharedFocus,
     tex: TexMode,
     /// What the panel currently shows, so updates are only sent on change.
     shown_preedit: String,
@@ -63,6 +85,44 @@ pub struct Engine {
 }
 
 impl Engine {
+    pub fn new(path: String, focus: SharedFocus) -> Engine {
+        Engine {
+            path,
+            focus,
+            tex: TexMode::default(),
+            shown_preedit: String::new(),
+            shown_candidates: None,
+            content_type: (0, 0),
+        }
+    }
+
+    /// Input context `context` (by `client`) took focus: commits text the
+    /// pad held for it.
+    async fn focused(
+        &mut self,
+        context: &str,
+        client: &str,
+        emitter: &SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        let ctx = Context {
+            path: context.to_owned(),
+            engine: self.path.clone(),
+        };
+        let held = self.focus.lock().expect("focus lock").focus_in(ctx, client);
+        crate::debug(format_args!("focus in {context} ({client})"));
+        if let Some(text) = held {
+            crate::debug(format_args!("held text committed to {}", self.path));
+            Self::commit_text(emitter, &wire::text(&text)).await?;
+        }
+        Ok(())
+    }
+
+    async fn unfocused(&mut self, context: &str, emitter: &SignalEmitter<'_>) -> fdo::Result<()> {
+        self.focus.lock().expect("focus lock").focus_out(context);
+        crate::debug(format_args!("focus out {context}"));
+        Ok(self.abandon(emitter).await?)
+    }
+
     /// Commits `commit`, then brings the preedit and candidates up to date.
     async fn sync(&mut self, emitter: &SignalEmitter<'_>, commit: &str) -> zbus::Result<()> {
         if !commit.is_empty() {
@@ -161,20 +221,33 @@ impl Engine {
         self.feed(&e, Key::Down).await
     }
 
-    async fn focus_in(&mut self) {}
+    /// Without ids (daemons not asking for them): the engine stands for its
+    /// context.
+    async fn focus_in(&mut self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> fdo::Result<()> {
+        let path = self.path.clone();
+        self.focused(&path, "", &e).await
+    }
 
-    async fn focus_in_id(&mut self, _object_path: &str, _client: &str) {}
+    async fn focus_in_id(
+        &mut self,
+        object_path: &str,
+        client: &str,
+        #[zbus(signal_emitter)] e: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        self.focused(object_path, client, &e).await
+    }
 
     async fn focus_out(&mut self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> fdo::Result<()> {
-        Ok(self.abandon(&e).await?)
+        let path = self.path.clone();
+        self.unfocused(&path, &e).await
     }
 
     async fn focus_out_id(
         &mut self,
-        _object_path: &str,
+        object_path: &str,
         #[zbus(signal_emitter)] e: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
-        Ok(self.abandon(&e).await?)
+        self.unfocused(object_path, &e).await
     }
 
     async fn reset(&mut self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> fdo::Result<()> {
@@ -230,7 +303,7 @@ impl Engine {
     }
 
     #[zbus(signal)]
-    async fn commit_text(emitter: &SignalEmitter<'_>, text: &OwnedVariant) -> zbus::Result<()>;
+    pub async fn commit_text(emitter: &SignalEmitter<'_>, text: &OwnedVariant) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn update_preedit_text(

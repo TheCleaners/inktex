@@ -7,6 +7,7 @@
 
 mod address;
 mod engine;
+mod frontend;
 mod keys;
 mod wire;
 
@@ -90,8 +91,9 @@ fn main() -> ExitCode {
 async fn run(launched_by_daemon: bool) -> Result<(), String> {
     let addr = address::ibus_address()?;
     debug(format_args!("connecting to {addr}"));
+    let focus = frontend::SharedFocus::default();
     let conn = zbus::connection::Builder::address(addr.as_str())
-        .serve_at(FACTORY_PATH, engine::Factory::default())
+        .serve_at(FACTORY_PATH, engine::Factory::new(focus.clone()))
         .build()
         .await
         .map_err(|e| format!("cannot connect to ibus-daemon at {addr}: {e}"))?;
@@ -108,6 +110,16 @@ async fn run(launched_by_daemon: bool) -> Result<(), String> {
         eprintln!("inktex-ibus: registered; select it with `ibus engine {ENGINE_NAME}`");
     }
 
+    // The drawing pad's service. Without a session bus typing still works;
+    // the pad then copies to the clipboard.
+    let _session = match export_frontend(&conn, focus).await {
+        Ok(c) => Some(c),
+        Err(e) => {
+            eprintln!("inktex-ibus: the drawing pad cannot commit: {e}");
+            None
+        }
+    };
+
     // Serve until the daemon goes away.
     let mut stream = MessageStream::from(&conn);
     while std::future::poll_fn(|cx| {
@@ -118,6 +130,36 @@ async fn run(launched_by_daemon: bool) -> Result<(), String> {
     {}
     debug(format_args!("ibus-daemon disconnected"));
     Ok(())
+}
+
+/// Serves `org.inktex.Frontend1` on the session bus. The frontend that
+/// started last owns the name, as with fcitx5.
+async fn export_frontend(
+    ibus: &Connection,
+    focus: frontend::SharedFocus,
+) -> zbus::Result<Connection> {
+    use zbus::fdo::RequestNameFlags;
+    let session = zbus::connection::Builder::session()
+        .serve_at(
+            frontend::OBJECT_PATH,
+            frontend::Frontend {
+                focus,
+                ibus: ibus.clone(),
+            },
+        )
+        .build()
+        .await?;
+    session
+        .request_name_with_flags(
+            frontend::BUS_NAME,
+            RequestNameFlags::REPLACE_EXISTING | RequestNameFlags::ALLOW_REPLACEMENT,
+        )
+        .await?;
+    debug(format_args!(
+        "serving {} on the session bus",
+        frontend::BUS_NAME
+    ));
+    Ok(session)
 }
 
 async fn register(conn: &Connection, exec: String) -> Result<(), String> {

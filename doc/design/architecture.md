@@ -57,6 +57,12 @@
 - **inktex-ibus** is written in Rust. It speaks the IBus engine D-Bus protocol
   directly using zbus, with no GObject or libibus dependency. librush, an
   existing Rust IBus engine, is the reference for the protocol details.
+  It serves `org.inktex.Frontend1` for the pad on the session bus, beside
+  its connection to IBus's own bus. IBus can run one engine for several
+  input contexts (its global-engine mode), so the engine tracks focus by
+  the input context paths `FocusInId` reports, and treats ibus-daemon's
+  placeholder context (client `fake`, focused when no application is) as
+  no focus.
 - **inktex-fcitx5** is a C++ `InputMethodEngineV2` addon
   (`frontends/fcitx5/`), built as a shared object that fcitx5 loads into its
   own process; fcitx5 has no out-of-process engines. It calls the core
@@ -125,7 +131,8 @@
 ## D-Bus interfaces
 
 `org.inktex.Recognizer1` is implemented. `org.inktex.Frontend1` has its
-first method, `Commit`, implemented by the fcitx5 addon; the rest of it is a
+first method, `Commit`, implemented by the fcitx5 addon and the IBus
+engine; the rest of it is a
 sketch and its names and signatures are provisional.
 
 ```

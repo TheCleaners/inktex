@@ -6,6 +6,9 @@
 3. An IBus input context, as an application would hold, selects the engine
    and sends key events; commits, preedits and lookup tables are checked.
 4. Destroying the context destroys its engine, and a new context still works.
+5. The drawing pad's service (org.inktex.Frontend1, on the session bus)
+   commits to the focused context, holds text while none has focus, and
+   commits it on refocus, or to the next context if its own is destroyed.
 
 Skips (exit 77) without ibus-daemon, dbus-daemon or the IBus GI bindings.
 
@@ -29,7 +32,7 @@ def main():
     try:
         import gi
         gi.require_version("IBus", "1.0")
-        from gi.repository import GLib, IBus
+        from gi.repository import Gio, GLib, IBus
     except (ImportError, ValueError) as e:
         inktest.skip(f"IBus GI bindings: {e}")
 
@@ -73,6 +76,26 @@ def main():
             pass
 
     checks = inktest.Checks()
+    session = Gio.bus_get_sync(Gio.BusType.SESSION)
+
+    def pad_commit(text):
+        """Commit through Frontend1, as the pad does; returns the error name."""
+        try:
+            session.call_sync("org.inktex.Frontend", "/org/inktex/Frontend1",
+                              "org.inktex.Frontend1", "Commit",
+                              GLib.Variant("(s)", (text,)), None,
+                              Gio.DBusCallFlags.NONE, 5000, None)
+            return None
+        except GLib.Error as e:
+            return Gio.DBusError.get_remote_error(e)
+
+    inktest.wait_for(lambda: session.call_sync(
+        "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "NameHasOwner", GLib.Variant("(s)", ("org.inktex.Frontend",)),
+        GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0],
+        what="the engine serving org.inktex.Frontend")
+    checks.eq("pad commit without any input context fails", pad_commit("x"),
+              "org.inktex.Frontend1.Error.NoTarget")
 
     class Client:
         """An input context plus everything the engine sent it."""
@@ -176,11 +199,35 @@ def main():
     passed = c.type("q")
     checks.eq("after refocus, plain typing passes", passed, "q")
 
+    # The drawing pad commits through the engine.
+    c.commits.clear()
+    checks.eq("pad commit succeeds", pad_commit("∫x"), None)
+    c.settle()
+    checks.eq("pad commit reaches the focused context", c.commits, ["∫x"])
+    c.commits.clear()
+    c.ic.focus_out()
+    c.settle()
+    pad_commit("held")
+    c.settle()
+    checks.eq("nothing is committed while no context has focus", c.commits, [])
+    c.ic.focus_in()
+    c.settle()
+    checks.eq("held text is committed on refocus", c.commits, ["held"])
+
+    # Held text whose context goes away goes to the next one.
+    c.ic.focus_out()
+    c.settle()
+    pad_commit("kept")
+
     # Destroying the context destroys its engine; the engine process lives on.
     c.ic.destroy()
     c.settle()
     checks.true("engine process survives Destroy", engine.poll() is None)
     c2 = Client()
+    c2.settle()
+    checks.eq("held text goes to the next context when its own is gone",
+              c2.commits, ["kept"])
+    c2.commits.clear()
     c2.type("\\beta ")
     c2.settle()
     checks.eq("a new context works after Destroy", c2.commits, ["β "])

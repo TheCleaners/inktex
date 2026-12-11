@@ -19,8 +19,10 @@ Ink never leaves the machine.
 Early development; there is no release yet. TeX mode works as an IBus
 engine and as a fcitx5 addon. The recognizer turns ink into LaTeX from the
 command line and over D-Bus, on the CPU. The drawing pad (`inktex-pad`)
-works with fcitx5 where the compositor has wlr-layer-shell; IBus support,
-the GNOME pad and testing on KDE Plasma are next (see the
+works with fcitx5 and with IBus; on KDE Plasma and wlroots compositors it
+never takes the keyboard from the application. On GNOME it is an ordinary
+window for now, and the formula is inserted once the text field has the
+keyboard back; a GNOME Shell pad is next (see the
 [milestones](doc/design/README.md#milestones)).
 
 ## Building
@@ -55,7 +57,7 @@ To try the fcitx5 addon, install it (`cmake --install build`, to the same
 prefix as fcitx5, usually `/usr`), restart fcitx5, and add InkTeX in
 `fcitx5-configtool`.
 
-To try the drawing pad with the fcitx5 addon installed and InkTeX active,
+To try the drawing pad with InkTeX active in fcitx5 or IBus,
 and a model fetched as below, run `inktex-pad` (or `cargo run -p inktex-pad`)
 from a text field, draw, and click a candidate. Bind it to a shortcut to
 open it from anywhere.
