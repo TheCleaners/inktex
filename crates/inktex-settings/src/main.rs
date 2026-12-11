@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 use inktex_config::Config;
 
@@ -251,6 +251,12 @@ fn build(app: &gtk::Application) {
         "Each formula you pick is saved with its ink in ~/.local/share/inktex/recorded",
         &switch(config.pad.record, &state, |c, on| c.pad.record = on),
     );
+    row(
+        &pad,
+        "Undo shortcut",
+        "Undoes the last stroke while the pad has ink; otherwise the application gets the key",
+        &shortcut_control(&config.pad.undo_shortcut, &state),
+    );
     content.append(&pad);
 
     let where_ = path.map_or_else(
@@ -275,6 +281,96 @@ fn build(app: &gtk::Application) {
         .build();
     window.present();
     load_models(state, labels, model);
+}
+
+/// The shortcut a key press sets: written as GTK writes accelerators
+/// (`<Control>z`), `None` for keys that cannot be one. A key that types
+/// needs Control, Alt or Super, or the pad would take it from typing.
+fn shortcut_for(key: gdk::Key, mods: gdk::ModifierType) -> Option<String> {
+    let name = key.to_lower().name()?;
+    let mut text = String::new();
+    let command = [
+        (gdk::ModifierType::CONTROL_MASK, "<Control>"),
+        (gdk::ModifierType::ALT_MASK, "<Alt>"),
+        (gdk::ModifierType::SUPER_MASK, "<Super>"),
+    ];
+    for (mask, written) in command {
+        if mods.contains(mask) {
+            text.push_str(written);
+        }
+    }
+    let has_command = !text.is_empty();
+    if mods.contains(gdk::ModifierType::SHIFT_MASK) {
+        text.push_str("<Shift>");
+    }
+    text.push_str(&name);
+    inktex_core::shortcut::Shortcut::parse(&text)?;
+    let types = key.to_unicode().is_some_and(|c| !c.is_control());
+    (has_command || !types).then_some(text)
+}
+
+/// How a shortcut reads (`Ctrl+Z`), or that there is none.
+fn shortcut_label(text: &str) -> String {
+    match gtk::accelerator_parse(text) {
+        Some((key, mods)) if !text.is_empty() => gtk::accelerator_get_label(key, mods).into(),
+        _ => "None".to_owned(),
+    }
+}
+
+/// A button showing the shortcut: pressed, the next key pressed becomes
+/// the shortcut (Escape keeps the old one). Beside it, one to have none.
+fn shortcut_control(current: &str, state: &Shared) -> gtk::Box {
+    let button = gtk::ToggleButton::builder()
+        .label(shortcut_label(current))
+        .tooltip_text("Press, then press the new shortcut")
+        .build();
+    let clear = gtk::Button::builder()
+        .icon_name("edit-clear-symbolic")
+        .tooltip_text("No undo shortcut")
+        .build();
+    let keys = gtk::EventControllerKey::new();
+    {
+        let (button, state) = (button.clone(), state.clone());
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            if !button.is_active() {
+                return glib::Propagation::Proceed;
+            }
+            if key == gdk::Key::Escape {
+                button.set_active(false);
+                return glib::Propagation::Stop;
+            }
+            if let Some(text) = shortcut_for(key, mods) {
+                debug(format_args!("undo shortcut {text}"));
+                update(&state, |c| c.pad.undo_shortcut = text);
+                button.set_active(false);
+            }
+            // Modifiers alone, or a key that cannot be a shortcut: wait.
+            glib::Propagation::Stop
+        });
+    }
+    button.add_controller(keys);
+    {
+        let state = state.clone();
+        button.connect_toggled(move |b| {
+            b.set_label(&if b.is_active() {
+                "Press a shortcut…".to_owned()
+            } else {
+                shortcut_label(&state.borrow().config.pad.undo_shortcut)
+            });
+        });
+    }
+    {
+        let (button, state) = (button.clone(), state.clone());
+        clear.connect_clicked(move |_| {
+            update(&state, |c| c.pad.undo_shortcut.clear());
+            button.set_active(false);
+            button.set_label(&shortcut_label(""));
+        });
+    }
+    let control = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    control.append(&button);
+    control.append(&clear);
+    control
 }
 
 /// Shows `state.models` in the list, selecting the chosen model.
@@ -394,5 +490,34 @@ mod tests {
         assert_eq!(e[3].label, "other (not installed)");
         assert_eq!(selected(&e, Some("other")), 3);
         assert_eq!(model_entries(&[], Some("x")).len(), 2);
+    }
+
+    #[test]
+    fn shortcuts_from_key_presses() {
+        let ctrl = gdk::ModifierType::CONTROL_MASK;
+        let shift = gdk::ModifierType::SHIFT_MASK;
+        assert_eq!(
+            shortcut_for(gdk::Key::z, ctrl).as_deref(),
+            Some("<Control>z")
+        );
+        // Caps Lock or Shift give the upper case key.
+        assert_eq!(
+            shortcut_for(gdk::Key::Z, ctrl | shift).as_deref(),
+            Some("<Control><Shift>z")
+        );
+        assert_eq!(
+            shortcut_for(gdk::Key::BackSpace, gdk::ModifierType::ALT_MASK).as_deref(),
+            Some("<Alt>BackSpace")
+        );
+        assert_eq!(
+            shortcut_for(gdk::Key::F2, gdk::ModifierType::empty()).as_deref(),
+            Some("F2")
+        );
+        // A key that types, without Control, Alt or Super, would be taken
+        // from typing.
+        assert_eq!(shortcut_for(gdk::Key::z, gdk::ModifierType::empty()), None);
+        assert_eq!(shortcut_for(gdk::Key::Z, shift), None);
+        // Modifiers alone are not a shortcut yet.
+        assert_eq!(shortcut_for(gdk::Key::Control_L, ctrl), None);
     }
 }

@@ -29,6 +29,7 @@ import uskeys  # noqa: E402
 
 BTN_LEFT = 0x110
 SHIFT_MASK = 1  # the Shift modifier's bit in an xkb keymap
+CONTROL_MASK = 4  # and Control's
 
 
 def us_keymap():
@@ -131,6 +132,12 @@ def main():
             pointer.frame()
         elif cmd == "key":
             press(uskeys.NAMED_KEYS[rest])
+        elif cmd == "ctrl":
+            keyboard.key(t, uskeys.KEY_LEFTCTRL, 1)
+            keyboard.modifiers(CONTROL_MASK, 0, 0, 0)
+            press(uskeys.KEYCODES[rest])
+            keyboard.key(t, uskeys.KEY_LEFTCTRL, 0)
+            keyboard.modifiers(0, 0, 0, 0)
         elif cmd == "type":
             for ch in rest:
                 stroke = uskeys.strokes(ch)

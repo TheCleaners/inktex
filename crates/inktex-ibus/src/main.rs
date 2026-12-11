@@ -112,24 +112,68 @@ async fn run(launched_by_daemon: bool) -> Result<(), String> {
 
     // The drawing pad's service. Without a session bus typing still works;
     // the pad then copies to the clipboard.
-    let _session = match export_frontend(&conn, focus).await {
-        Ok(c) => Some(c),
+    let session = match export_frontend(&conn, focus.clone()).await {
+        Ok(c) => {
+            focus.lock().expect("focus lock").session = Some(c.clone());
+            Some(c)
+        }
         Err(e) => {
             eprintln!("inktex-ibus: the drawing pad cannot commit: {e}");
             None
         }
     };
 
-    // Serve until the daemon goes away.
+    // Serve until the daemon goes away, releasing the claims of clients
+    // that leave the session bus meanwhile.
     let mut stream = MessageStream::from(&conn);
-    while std::future::poll_fn(|cx| {
-        futures_core::Stream::poll_next(std::pin::Pin::new(&mut stream), cx)
+    let mut watcher = std::pin::pin!(async {
+        if let Some(session) = &session {
+            release_claims_of_the_departed(session, focus.clone()).await;
+        }
+    });
+    let mut watching = true;
+    std::future::poll_fn(|cx| {
+        use std::task::Poll;
+        if watching && watcher.as_mut().poll(cx).is_ready() {
+            watching = false;
+        }
+        loop {
+            match futures_core::Stream::poll_next(std::pin::Pin::new(&mut stream), cx) {
+                Poll::Ready(Some(_)) => continue,
+                Poll::Ready(None) => return Poll::Ready(()),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
     })
-    .await
-    .is_some()
-    {}
+    .await;
     debug(format_args!("ibus-daemon disconnected"));
     Ok(())
+}
+
+/// Releases the shortcuts a client claimed when it leaves the session bus
+/// (the pad closed or crashed), so the application gets its keys back.
+async fn release_claims_of_the_departed(session: &Connection, focus: frontend::SharedFocus) {
+    {
+        let Ok(bus) = zbus::fdo::DBusProxy::new(session).await else {
+            return;
+        };
+        let Ok(mut changes) = bus.receive_name_owner_changed().await else {
+            return;
+        };
+        while let Some(change) = std::future::poll_fn(|cx| {
+            futures_core::Stream::poll_next(std::pin::Pin::new(&mut changes), cx)
+        })
+        .await
+        {
+            let Ok(args) = change.args() else { continue };
+            if args.new_owner().is_none() && args.name().starts_with(':') {
+                focus
+                    .lock()
+                    .expect("focus lock")
+                    .claim(args.name().as_str(), Vec::new());
+            }
+        }
+    }
 }
 
 /// Serves `org.inktex.Frontend1` on the session bus. The frontend that

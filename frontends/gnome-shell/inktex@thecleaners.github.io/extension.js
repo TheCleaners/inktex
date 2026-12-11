@@ -22,10 +22,16 @@
 // source. Otherwise the extension inserts it through the shell's own input
 // method, as the on-screen keyboard does, so the pad works whatever the
 // input source; with no text field to take it, it goes to the clipboard.
+//
+// While the pad has ink, its undo shortcut (a setting, Ctrl+Z by default)
+// undoes the last stroke: the extension holds the key only then, so with
+// an empty pad the application gets it.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -142,6 +148,14 @@ class Pad {
         this._canvas.connect('motion-event', (_a, e) => this._motion(e));
         this._canvas.connect('button-release-event', (_a, e) => this._release(e));
         this._canvas.connect('touch-event', (_a, e) => this._touch(e));
+        this._undoAction = 0;
+        this._acceleratorId = global.display.connect('accelerator-activated',
+            (_d, action) => {
+                if (action && action === this._undoAction) {
+                    debug('undo by shortcut');
+                    callInk('Undo').catch(e => this._failed(e));
+                }
+            });
 
         this._candidates = new St.BoxLayout({style_class: 'inktex-row'});
         this._status = new St.Label({
@@ -189,7 +203,45 @@ class Pad {
 
     destroy() {
         this.hide();
+        global.display.disconnect(this._acceleratorId);
         this.actor.destroy();
+    }
+
+    /** Holds the undo shortcut while the pad has ink, and only then. */
+    _syncUndoKey() {
+        const wanted = this.actor.visible && this._strokes?.length > 0;
+        if (wanted && !this._undoAction && !this._grabbing) {
+            this._grabbing = true;
+            callInk('GetUndoShortcut', null, '(s)')
+                .then(reply => {
+                    const [accelerator] = reply.deepUnpack();
+                    if (accelerator && this.actor.visible && this._strokes?.length > 0)
+                        this._grabUndoKey(accelerator);
+                })
+                .catch(e => debug(`no undo shortcut: ${e.message}`))
+                .finally(() => {
+                    this._grabbing = false;
+                    this._syncUndoKey();
+                });
+        } else if (!wanted && this._undoAction) {
+            const name = Meta.external_binding_name_for_action(this._undoAction);
+            global.display.ungrab_accelerator(this._undoAction);
+            Main.wm.allowKeybinding(name, Shell.ActionMode.NONE);
+            this._undoAction = 0;
+            debug('undo shortcut released');
+        }
+    }
+
+    _grabUndoKey(accelerator) {
+        const action = global.display.grab_accelerator(accelerator, Meta.KeyBindingFlags.NONE);
+        if (action === Meta.KeyBindingAction.NONE) {
+            debug(`cannot hold the undo shortcut ${accelerator}`);
+            return;
+        }
+        Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action),
+            Shell.ActionMode.ALL);
+        this._undoAction = action;
+        debug(`undo shortcut ${accelerator} held`);
     }
 
     show() {
@@ -227,6 +279,7 @@ class Pad {
         this._fade = null;
         this.actor.remove_all_transitions();
         this.actor.hide();
+        this._syncUndoKey();
         global.compositor.enable_unredirect();
         if (this._signal) {
             Gio.DBus.session.signal_unsubscribe(this._signal);
@@ -370,6 +423,7 @@ class Pad {
 
     _update([status, message, candidates, strokes]) {
         this._strokes = strokes;
+        this._syncUndoKey();
         this._canvas.queue_repaint();
         this._status.text = status === 'failed'
             ? `Not recognized: ${message}` : STATUS_TEXT[status] ?? status;

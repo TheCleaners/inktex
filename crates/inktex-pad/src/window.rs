@@ -205,11 +205,16 @@ pub fn build(app: &gtk::Application) {
         let ink = ink.clone();
         clear.connect_clicked(move |_| ink::clear(&ink));
     }
+    let claims = crate::claims::Claims::start(&ink);
     {
         let pad = Rc::downgrade(&pad);
+        let weak_ink = Rc::downgrade(&ink);
         ink::set_listener(&ink, move || {
             if let Some(pad) = pad.upgrade() {
                 refresh(&pad);
+            }
+            if let Some(ink) = weak_ink.upgrade() {
+                claims.sync(&ink);
             }
         });
     }

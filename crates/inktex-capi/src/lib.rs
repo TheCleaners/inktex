@@ -11,6 +11,9 @@
 //! true) or until it is freed. All
 //! strings are UTF-8 and NUL-terminated. A handle must not be used from
 //! two threads at once. Null handles are accepted and do nothing.
+//!
+//! Shortcuts (`inktex_shortcut_*`) take a NUL-terminated string from the
+//! caller, which keeps it; they hold nothing.
 #![allow(unsafe_code)]
 
 use std::ffi::{CString, c_char};
@@ -111,6 +114,55 @@ pub unsafe extern "C" fn inktex_tex_free(t: *mut InktexTex) {
     }
 }
 
+fn modifiers(mods: u32) -> Modifiers {
+    Modifiers {
+        shift: mods & INKTEX_MOD_SHIFT != 0,
+        control: mods & INKTEX_MOD_CONTROL != 0,
+        alt: mods & INKTEX_MOD_ALT != 0,
+        super_: mods & INKTEX_MOD_SUPER != 0,
+    }
+}
+
+/// The shortcut a C string holds (`<Control>z`), if it is one.
+///
+/// # Safety
+/// `s` is null or a NUL-terminated string.
+unsafe fn shortcut(s: *const c_char) -> Option<inktex_core::shortcut::Shortcut> {
+    if s.is_null() {
+        return None;
+    }
+    // SAFETY: see the function's contract.
+    let text = unsafe { std::ffi::CStr::from_ptr(s) }.to_str().ok()?;
+    inktex_core::shortcut::Shortcut::parse(text)
+}
+
+/// Whether `shortcut` is a shortcut, written as GTK writes accelerators
+/// (`<Control>z`).
+///
+/// # Safety
+/// `shortcut` is null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inktex_shortcut_valid(shortcut: *const c_char) -> bool {
+    // SAFETY: see the function's contract.
+    unsafe { self::shortcut(shortcut) }.is_some()
+}
+
+/// Whether a key press (an X keysym and `INKTEX_MOD_*` bits) is
+/// `shortcut`: the same key with exactly those modifiers. False when
+/// `shortcut` is not a shortcut.
+///
+/// # Safety
+/// `shortcut` is null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inktex_shortcut_matches(
+    shortcut: *const c_char,
+    keysym: u32,
+    mods: u32,
+) -> bool {
+    // SAFETY: see the function's contract.
+    unsafe { self::shortcut(shortcut) }.is_some_and(|s| s.matches(keysym, modifiers(mods)))
+}
+
 /// Feeds one key press: an X keysym and `INKTEX_MOD_*` bits. Returns
 /// whether TeX mode consumed the key; when it did not, the frontend passes
 /// the key on. Either way, text to commit first is in
@@ -129,13 +181,7 @@ pub unsafe extern "C" fn inktex_tex_process_key(t: *mut InktexTex, keysym: u32, 
         t.commit = CString::default();
         return false;
     };
-    let mods = Modifiers {
-        shift: mods & INKTEX_MOD_SHIFT != 0,
-        control: mods & INKTEX_MOD_CONTROL != 0,
-        alt: mods & INKTEX_MOD_ALT != 0,
-        super_: mods & INKTEX_MOD_SUPER != 0,
-    };
-    let r = t.tex.process_key(key, mods);
+    let r = t.tex.process_key(key, modifiers(mods));
     t.refresh(r.commit);
     r.handled
 }
@@ -387,5 +433,31 @@ mod tests {
             inktex_tex_free(null);
         }
         assert!(!s(inktex_version()).is_empty());
+    }
+
+    #[test]
+    fn shortcuts() {
+        let z = c"<Control>z";
+        unsafe {
+            assert!(inktex_shortcut_valid(z.as_ptr()));
+            assert!(!inktex_shortcut_valid(c"<Hyper>z".as_ptr()));
+            assert!(!inktex_shortcut_valid(std::ptr::null()));
+            assert!(inktex_shortcut_matches(
+                z.as_ptr(),
+                0x7a,
+                INKTEX_MOD_CONTROL
+            ));
+            assert!(!inktex_shortcut_matches(z.as_ptr(), 0x7a, 0));
+            assert!(!inktex_shortcut_matches(
+                z.as_ptr(),
+                0x5a,
+                INKTEX_MOD_CONTROL | INKTEX_MOD_SHIFT
+            ));
+            assert!(!inktex_shortcut_matches(
+                std::ptr::null(),
+                0x7a,
+                INKTEX_MOD_CONTROL
+            ));
+        }
     }
 }

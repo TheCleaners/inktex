@@ -16,6 +16,7 @@
 //!
 //! [pad]
 //! record = false      # save chosen formulas as ink files
+//! undo_shortcut = "<Control>z"  # undoes a stroke while the pad has ink; "" for none
 //! ```
 
 use std::ffi::OsString;
@@ -24,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use inktex_core::TexConfig;
+use inktex_core::shortcut::Shortcut;
 
 /// The file's path relative to `$XDG_CONFIG_HOME` (`~/.config`).
 pub const RELATIVE_PATH: &str = "inktex/config.toml";
@@ -56,10 +58,25 @@ pub struct Recognition {
     pub gpu: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Pad {
     /// Whether to save chosen formulas as ink files.
     pub record: bool,
+    /// The key that undoes the last stroke while the pad has ink (the
+    /// application gets it otherwise), as an accelerator (`<Control>z`);
+    /// empty for none. Always a valid shortcut or empty.
+    pub undo_shortcut: String,
+}
+
+pub const DEFAULT_UNDO_SHORTCUT: &str = "<Control>z";
+
+impl Default for Pad {
+    fn default() -> Pad {
+        Pad {
+            record: false,
+            undo_shortcut: DEFAULT_UNDO_SHORTCUT.to_owned(),
+        }
+    }
 }
 
 impl Default for Config {
@@ -114,6 +131,13 @@ impl Config {
                     },
                     ("recognition", "gpu") => set_bool(value, &mut config.recognition.gpu),
                     ("pad", "record") => set_bool(value, &mut config.pad.record),
+                    ("pad", "undo_shortcut") => match value.as_str().map(str::trim) {
+                        Some(s) if s.is_empty() || Shortcut::parse(s).is_some() => {
+                            config.pad.undo_shortcut = s.to_owned();
+                            true
+                        }
+                        _ => false,
+                    },
                     _ => {
                         warnings.push(format!("{name}: unknown, ignored"));
                         continue;
@@ -145,12 +169,14 @@ impl Config {
              gpu = {}\n\
              \n\
              [pad]\n\
-             record = {}\n",
+             record = {}\n\
+             undo_shortcut = {}\n",
             self.tex.scripts,
             self.tex.page_size,
             toml_string(model),
             self.recognition.gpu,
             self.pad.record,
+            toml_string(&self.pad.undo_shortcut),
         )
     }
 }
@@ -290,9 +316,10 @@ mod tests {
         let (c, warnings) = Config::parse(
             "[tex]\nscripts = false\npage_size = 5\n\
              [recognition]\nmodel = \"texteller\"\ngpu = false\n\
-             [pad]\nrecord = true\n",
+             [pad]\nrecord = true\nundo_shortcut = \"<Alt>BackSpace\"\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(c.pad.undo_shortcut, "<Alt>BackSpace");
         assert!(!c.tex.scripts);
         assert_eq!(c.tex.page_size, 5);
         assert_eq!(c.recognition.model.as_deref(), Some("texteller"));
@@ -304,10 +331,11 @@ mod tests {
     fn ignores_what_it_does_not_know_and_says_so() {
         let (c, warnings) = Config::parse(
             "[tex]\npage_size = 40\nscripts = \"yes\"\nfuture = 1\n[later]\nx = 1\n\
-             [recognition]\nmodel = \"  \"\n",
+             [recognition]\nmodel = \"  \"\n[pad]\nundo_shortcut = \"<Hyper>\"\n",
         );
         assert_eq!(c, Config::default());
-        assert_eq!(warnings.len(), 4, "{warnings:?}");
+        assert_eq!(warnings.len(), 5, "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.starts_with("pad.undo_shortcut")));
         assert!(warnings.iter().any(|w| w.starts_with("tex.page_size")));
         assert!(warnings.iter().any(|w| w.starts_with("later.x")));
     }
@@ -343,6 +371,7 @@ mod tests {
         c.recognition.model = Some("odd \"id\" \\ name".into());
         c.recognition.gpu = false;
         c.pad.record = true;
+        c.pad.undo_shortcut = String::new();
         assert_eq!(Config::parse(&c.to_toml()), (c, vec![]));
         assert_eq!(
             Config::parse(&Config::default().to_toml()),

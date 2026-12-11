@@ -192,6 +192,24 @@ impl Engine {
         state: u32,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<bool> {
+        // A shortcut the pad claimed (undo while it has ink): taken from
+        // the application, press and release, and signalled to the pad.
+        let claimed = self
+            .focus
+            .lock()
+            .expect("focus lock")
+            .claimed(keyval, keys::modifiers(state));
+        if let Some(shortcut) = claimed {
+            if state & keys::RELEASE_MASK == 0 {
+                crate::debug(format_args!("shortcut {shortcut} for the pad"));
+                let session = self.focus.lock().expect("focus lock").session.clone();
+                if let Some(session) = session {
+                    let emitter = SignalEmitter::new(&session, crate::frontend::OBJECT_PATH)?;
+                    crate::frontend::Frontend::shortcut_pressed(&emitter, &shortcut).await?;
+                }
+            }
+            return Ok(true);
+        }
         let Some((key, mods)) = keys::translate(keyval, state) else {
             return Ok(false);
         };

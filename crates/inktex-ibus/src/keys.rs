@@ -18,13 +18,17 @@ pub fn translate(keyval: u32, state: u32) -> Option<(Key, Modifiers)> {
     if state & RELEASE_MASK != 0 {
         return None;
     }
-    let mods = Modifiers {
+    Some((keysym::key(keyval)?, modifiers(state)))
+}
+
+/// The modifiers held, from IBus's state bits.
+pub fn modifiers(state: u32) -> Modifiers {
+    Modifiers {
         shift: state & SHIFT_MASK != 0,
         control: state & CONTROL_MASK != 0,
         alt: state & MOD1_MASK != 0,
         super_: state & (MOD4_MASK | SUPER_MASK) != 0,
-    };
-    Some((keysym::key(keyval)?, mods))
+    }
 }
 
 #[cfg(test)]

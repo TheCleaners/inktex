@@ -8,6 +8,7 @@
 3. Space toggles the first switch (superscripts and subscripts), Tab moves
    on, Down lowers the candidates per page: each change is saved at once,
    and what was there and not shown (the model) is kept.
+4. The undo shortcut's button takes the next key pressed.
 
 Usage: settings_test.py <inktex-settings> <inktex-recognizer>
 """
@@ -97,6 +98,17 @@ def main():
     text = saved()
     checks.true("Down lowers the candidates per page", "page_size = 8" in text)
     checks.true("a model that is not installed stays chosen", 'model = "elsewhere"' in text)
+
+    # The undo shortcut: its button (after the model, the GPU and recording)
+    # waits for the next key pressed, which becomes the shortcut.
+    for _ in range(4):
+        keys.key("Tab")
+    keys.key("space")
+    keys.send("ctrl y")
+    inktest.wait_for(lambda: 'undo_shortcut = "<Control>y"' in saved(),
+                     what="the undo shortcut saved")
+    checks.true("the next key pressed becomes the undo shortcut",
+                'undo_shortcut = "<Control>y"' in saved())
 
     # For looking at the window: INKTEX_TEST_SCREENSHOT=out.png (needs grim).
     shot = os.environ.get("INKTEX_TEST_SCREENSHOT")

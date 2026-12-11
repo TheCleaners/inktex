@@ -101,6 +101,18 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
 - **Candidate previews:** the extension asks `inktex-pad --shell` for
   each candidate's preview (`Ink1.Preview`) and shows it above the LaTeX,
   as the window pad does; the rendering is the core's.
+- **Undo shortcut:** the application keeps the keyboard, so the pad cannot
+  take keys itself. While it has ink, its undo shortcut (a setting,
+  `<Control>z` by default) undoes the last stroke; with an empty pad the
+  application gets the key, so its own undo still works. On GNOME the
+  extension grabs the key from the display while the pad has ink
+  (`grab_accelerator`, as GNOME Shell's `GrabAccelerator` does); on
+  wlroots and Plasma the window pad claims it from the input method
+  (`Frontend1.Claim`), which sees every key: fcitx5 before any input
+  method, IBus while its engine is active. A claim ends with the pad's
+  bus connection, so a pad that dies leaves no key taken. Shortcut
+  matching is the core's (`shortcut.rs`), the same for both input
+  methods.
 - **After an insert:** the pad closes unless pinned open; opened with
   `inktex-pad --once` it closes whatever the pin. The rule is the core's
   (`closes_after_insert`); the pin is remembered with the placement. Both

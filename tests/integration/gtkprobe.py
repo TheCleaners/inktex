@@ -65,5 +65,12 @@ class Lines:
         tail = self.lines[-8:]
         raise TimeoutError(f"timed out waiting for {what}; {self.name} printed {tail!r}")
 
+    def settle(self, seconds=0.3):
+        """Reads what the child prints for `seconds`, so `lines` is current."""
+        try:
+            self.until(lambda line: False, "nothing", timeout=seconds)
+        except TimeoutError:
+            pass
+
     def forget(self):
         self.lines.clear()

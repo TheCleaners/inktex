@@ -33,6 +33,18 @@ takes back the last stroke or clear,
 erases the canvas, and
 .B Close
 closes the pad.
+.PP
+While the pad has ink, the undo shortcut
+.RB ( Ctrl+Z
+by default; see
+.BR inktex\-settings (1))
+also takes back the last stroke, so a hand on the keyboard can undo while
+the other holds the pen.
+With an empty pad the key goes to the application as usual.
+On GNOME the InkTeX Shell extension holds the key; elsewhere the pad
+claims it from the input method (fcitx5 or IBus), which keeps it from
+the application while the pad has ink, whatever input method is active
+with fcitx5.
 .SS Inserting
 Each candidate is shown as it reads, in Unicode
 .RB ( \(12 ,

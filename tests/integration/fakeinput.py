@@ -105,6 +105,10 @@ def main():
             fake.touch_frame()
         elif cmd == "key":
             press(uskeys.NAMED_KEYS[rest])
+        elif cmd == "ctrl":
+            fake.keyboard_key(uskeys.KEY_LEFTCTRL, 1)
+            press(uskeys.KEYCODES[rest])
+            fake.keyboard_key(uskeys.KEY_LEFTCTRL, 0)
         elif cmd == "type":
             for ch in rest:
                 type_char(ch)

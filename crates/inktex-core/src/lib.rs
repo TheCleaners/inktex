@@ -10,6 +10,7 @@ pub mod placement;
 pub mod preview;
 pub mod render;
 pub mod session;
+pub mod shortcut;
 pub mod symbols;
 pub mod tex;
 

@@ -91,6 +91,12 @@ Engine::Engine(fcitx::Instance *instance) : instance_(instance) {
             auto &focus = static_cast<fcitx::InputContextEvent &>(event);
             INKTEX_DEBUG() << "focus out " << focus.inputContext()->program();
         }));
+    // Before any input method: the pad's shortcuts work whichever is active.
+    handlers_.emplace_back(instance_->watchEvent(
+        fcitx::EventType::InputContextKeyEvent,
+        fcitx::EventWatcherPhase::PreInputMethod, [this](fcitx::Event &event) {
+            claimedKey(static_cast<fcitx::KeyEvent &>(event));
+        }));
     exportService();
 }
 
@@ -109,6 +115,7 @@ void Engine::exportService() {
         return;
     }
     auto *bus = addon->call<fcitx::IDBusModule::bus>();
+    watcher_ = std::make_unique<fcitx::dbus::ServiceWatcher>(*bus);
     if (!bus->addObjectVTable(kObjectPath, kInterface, service_)) {
         FCITX_WARN() << "InkTeX: cannot export " << kObjectPath;
         return;
@@ -125,6 +132,64 @@ void Engine::exportService() {
 
 void FrontendService::commit(const std::string &text) {
     engine_->commitFromPad(text);
+}
+
+void FrontendService::claim(const std::vector<std::string> &shortcuts) {
+    engine_->claim(currentMessage()->sender(), shortcuts);
+}
+
+void Engine::claim(const std::string &owner,
+                   const std::vector<std::string> &shortcuts) {
+    for (const auto &s : shortcuts) {
+        if (!inktex_shortcut_valid(s.c_str())) {
+            throw fcitx::dbus::MethodCallError(
+                "org.inktex.Frontend1.Error.InvalidShortcut",
+                ("not a shortcut: " + s).c_str());
+        }
+    }
+    INKTEX_DEBUG() << "claimed by " << owner << ": " << shortcuts.size()
+                   << " shortcuts";
+    if (shortcuts.empty()) {
+        claims_.erase(owner);
+        claimWatches_.erase(owner);
+        return;
+    }
+    claims_[owner] = shortcuts;
+    if (watcher_ && !claimWatches_.count(owner)) {
+        claimWatches_[owner] = watcher_->watchService(
+            owner, [this](const std::string &name, const std::string &,
+                          const std::string &newOwner) {
+                if (newOwner.empty()) {
+                    INKTEX_DEBUG() << name << " left: its claims end";
+                    claims_.erase(name);
+                    // The watch itself goes once its callback returns.
+                    instance_->eventDispatcher().schedule(
+                        [this, name]() { claimWatches_.erase(name); });
+                }
+            });
+    }
+}
+
+void Engine::claimedKey(fcitx::KeyEvent &event) {
+    if (claims_.empty()) {
+        return;
+    }
+    const auto key = event.rawKey();
+    const auto sym = static_cast<std::uint32_t>(key.sym());
+    const auto mods = modifiers(key.states());
+    for (const auto &[owner, shortcuts] : claims_) {
+        for (const auto &s : shortcuts) {
+            if (inktex_shortcut_matches(s.c_str(), sym, mods)) {
+                // Press and release both: the application sees neither.
+                if (!event.isRelease()) {
+                    INKTEX_DEBUG() << "shortcut " << s << " for the pad";
+                    service_.shortcutPressed(s);
+                }
+                event.filterAndAccept();
+                return;
+            }
+        }
+    }
 }
 
 void Engine::commitFromPad(const std::string &text) {

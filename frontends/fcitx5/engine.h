@@ -4,11 +4,13 @@
 #pragma once
 
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include <fcitx-utils/dbus/objectvtable.h>
+#include <fcitx-utils/dbus/servicewatcher.h>
 #include <fcitx-utils/handlertable.h>
 #include <fcitx-utils/trackableobject.h>
 #include <fcitx/addonfactory.h>
@@ -45,10 +47,17 @@ public:
     explicit FrontendService(Engine *engine) : engine_(engine) {}
 
     void commit(const std::string &text);
+    /// The caller takes these shortcuts from the application while it
+    /// holds them (the pad's undo, while it has ink).
+    void claim(const std::vector<std::string> &shortcuts);
 
 private:
     Engine *engine_;
     FCITX_OBJECT_VTABLE_METHOD(commit, "Commit", "s", "");
+    FCITX_OBJECT_VTABLE_METHOD(claim, "Claim", "as", "");
+
+public:
+    FCITX_OBJECT_VTABLE_SIGNAL(shortcutPressed, "ShortcutPressed", "s");
 };
 
 class Engine final : public fcitx::InputMethodEngineV2 {
@@ -69,11 +78,18 @@ public:
     /// that context is focused again; throws when there is none.
     void commitFromPad(const std::string &text);
 
+    /// Replaces the shortcuts `owner` (a bus name) claimed; none releases
+    /// them. Released too when the owner leaves the bus. Throws on one
+    /// that is not a shortcut.
+    void claim(const std::string &owner, const std::vector<std::string> &shortcuts);
+
 private:
     /// Commits pending text, then shows the preedit and candidates.
     void sync(fcitx::InputContext *ic);
     State *state(fcitx::InputContext *ic);
     void exportService();
+    /// Takes a claimed shortcut from the application and signals it.
+    void claimedKey(fcitx::KeyEvent &event);
 
     fcitx::Instance *instance_;
     FCITX_ADDON_DEPENDENCY_LOADER(dbus, instance_->addonManager());
@@ -82,6 +98,11 @@ private:
     std::string held_;
     fcitx::TrackableObjectReference<fcitx::InputContext> heldFor_;
     bool heldAnyContext_ = false;
+    /// Claimed shortcuts by owner, and the watches that end them.
+    std::map<std::string, std::vector<std::string>> claims_;
+    std::map<std::string, std::unique_ptr<fcitx::dbus::ServiceWatcherEntry>>
+        claimWatches_;
+    std::unique_ptr<fcitx::dbus::ServiceWatcher> watcher_;
     std::vector<std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>>
         handlers_;
     fcitx::FactoryFor<State> factory_{

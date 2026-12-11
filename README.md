@@ -65,7 +65,8 @@ and a model fetched as below, run `inktex-pad` (or `cargo run -p inktex-pad`)
 from a text field, draw, and click a candidate: it is inserted and the
 pad closes. Its pin button keeps it open for several formulas, and
 `inktex-pad --once` opens it for one whatever the pin. Bind it to a
-shortcut to open it from anywhere. Drag the grip along its top to move it
+shortcut to open it from anywhere. While the pad has ink, Ctrl+Z (a
+setting) undoes the last stroke. Drag the grip along its top to move it
 and its bottom right corner to resize it; it remembers where you left it. To collect your handwriting as test data, turn on
 "Save formulas for testing" in InkTeX Settings (`inktex-settings`): the
 pad saves each formula you pick in `~/.local/share/inktex/recorded/` (see

@@ -76,6 +76,7 @@ pub fn add_stroke(ink: &SharedInk, points: Vec<Point>) {
 }
 
 pub fn undo(ink: &SharedInk) {
+    debug!("undo");
     ink.borrow_mut().session.undo();
     edited(ink);
 }

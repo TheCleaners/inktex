@@ -214,6 +214,43 @@ def main():
     c.settle()
     checks.eq("held text is committed on refocus", c.commits, ["held"])
 
+    # The window pad claims its undo shortcut while it has ink: the engine
+    # takes the key from the application and signals it; the claim ends
+    # when the pad leaves the bus.
+    pressed = []
+    session.signal_subscribe("org.inktex.Frontend", "org.inktex.Frontend1",
+                             "ShortcutPressed", "/org/inktex/Frontend1", None,
+                             Gio.DBusSignalFlags.NONE,
+                             lambda *a: pressed.append(a[5].unpack()[0]))
+    pad = Gio.DBusConnection.new_for_address_sync(
+        Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None),
+        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+        | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+
+    def claim(shortcuts):
+        try:
+            pad.call_sync("org.inktex.Frontend", "/org/inktex/Frontend1",
+                          "org.inktex.Frontend1", "Claim",
+                          GLib.Variant("(as)", (shortcuts,)), None,
+                          Gio.DBusCallFlags.NONE, 5000, None)
+            return None
+        except GLib.Error as e:
+            return Gio.DBusError.get_remote_error(e)
+
+    ctrl = IBus.ModifierType.CONTROL_MASK
+    checks.eq("Ctrl+Z passes while nothing claims it", c.key(ord("z"), ctrl), False)
+    checks.eq("claiming a shortcut", claim(["<Control>z"]), None)
+    checks.eq("a claimed shortcut is taken from the application",
+              c.key(ord("z"), ctrl), True)
+    inktest.wait_for(lambda: pressed, what="ShortcutPressed", pump=pump)
+    checks.eq("and signalled to the pad", pressed, ["<Control>z"])
+    checks.eq("other keys still pass", c.key(ord("z"), 0), False)
+    checks.eq("claiming what is not a shortcut fails", claim(["<Hyper>"]),
+              "org.inktex.Frontend1.Error.InvalidShortcut")
+    pad.close_sync(None)
+    inktest.wait_for(lambda: not c.key(ord("z"), ctrl), what="the claim ending")
+    checks.true("the claim ends when the pad leaves the bus", True)
+
     # Held text whose context goes away goes to the next one.
     c.ic.focus_out()
     c.settle()

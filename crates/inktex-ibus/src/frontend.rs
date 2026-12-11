@@ -3,9 +3,16 @@
 //! Engines live on IBus's own bus, one per input context. They report focus
 //! changes here, and the service commits through the focused one, or holds
 //! the text for the one used last until it is focused again.
+//!
+//! The window pad claims shortcuts while it has ink (undo): the engines
+//! take those keys from the application and the service signals them to
+//! the pad. A claim ends when the pad releases it or leaves the bus.
 
 use std::sync::{Arc, Mutex};
 
+use inktex_core::Modifiers;
+use inktex_core::shortcut::Shortcut;
+use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::{Connection, interface};
 
@@ -32,6 +39,11 @@ pub struct Focus {
     last: Option<Context>,
     held: String,
     held_for: Option<Context>,
+    /// Shortcuts claimed by the pad: its bus name, the shortcut as
+    /// written, and parsed.
+    claims: Vec<(String, String, Shortcut)>,
+    /// The session bus connection, where the service signals shortcuts.
+    pub session: Option<Connection>,
 }
 
 pub type SharedFocus = Arc<Mutex<Focus>>;
@@ -93,6 +105,24 @@ impl Focus {
         }
     }
 
+    /// Replaces `owner`'s claims; an empty list releases them.
+    pub fn claim(&mut self, owner: &str, shortcuts: Vec<(String, Shortcut)>) {
+        self.claims.retain(|(o, _, _)| o != owner);
+        self.claims.extend(
+            shortcuts
+                .into_iter()
+                .map(|(text, s)| (owner.to_owned(), text, s)),
+        );
+    }
+
+    /// The claimed shortcut, as written, that this key press is.
+    pub fn claimed(&self, keysym: u32, mods: Modifiers) -> Option<String> {
+        self.claims
+            .iter()
+            .find(|(_, _, s)| s.matches(keysym, mods))
+            .map(|(_, text, _)| text.clone())
+    }
+
     /// An engine was destroyed: the contexts it served are gone.
     pub fn engine_destroyed(&mut self, engine: &str) {
         for slot in [&mut self.focused, &mut self.last, &mut self.held_for] {
@@ -110,6 +140,8 @@ pub enum Error {
     ZBus(zbus::Error),
     /// No input context was ever used.
     NoTarget(String),
+    /// Not a shortcut.
+    InvalidShortcut(String),
 }
 
 /// The service, on the session bus.
@@ -139,6 +171,36 @@ impl Frontend {
             Target::None => Err(Error::NoTarget("no input context to commit to".into())),
         }
     }
+
+    /// The caller takes these shortcuts (`<Control>z`) from the
+    /// application, replacing what it claimed before; none releases them.
+    /// Released too when the caller leaves the bus.
+    async fn claim(
+        &self,
+        shortcuts: Vec<String>,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<(), Error> {
+        let owner = header
+            .sender()
+            .map(|s| s.to_string())
+            .ok_or_else(|| Error::NoTarget("no sender".into()))?;
+        let mut parsed = Vec::new();
+        for text in shortcuts {
+            let s = Shortcut::parse(&text)
+                .ok_or_else(|| Error::InvalidShortcut(format!("not a shortcut: {text:?}")))?;
+            parsed.push((text, s));
+        }
+        crate::debug(format_args!(
+            "claimed by {owner}: {:?}",
+            parsed.iter().map(|(t, _)| t).collect::<Vec<_>>()
+        ));
+        self.focus.lock().expect("focus lock").claim(&owner, parsed);
+        Ok(())
+    }
+
+    /// A claimed shortcut was pressed.
+    #[zbus(signal)]
+    pub async fn shortcut_pressed(emitter: &SignalEmitter<'_>, shortcut: &str) -> zbus::Result<()>;
 }
 
 #[cfg(test)]
@@ -211,5 +273,24 @@ mod tests {
         f.focus_in(ctx(2), "app");
         f.focus_out("/ic/1"); // late, after /ic/2 took focus
         assert_eq!(f.commit("x"), Target::Now("/e/1".into()));
+    }
+
+    #[test]
+    fn claims_belong_to_their_owner() {
+        let mut f = Focus::default();
+        let z = Shortcut::parse("<Control>z").unwrap();
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::NONE
+        };
+        assert_eq!(f.claimed(0x7a, ctrl), None);
+        f.claim(":1.5", vec![("<Control>z".into(), z)]);
+        assert_eq!(f.claimed(0x7a, ctrl).as_deref(), Some("<Control>z"));
+        assert_eq!(f.claimed(0x7a, Modifiers::NONE), None);
+        // Another client's release leaves it; its owner's releases it.
+        f.claim(":1.9", vec![]);
+        assert!(f.claimed(0x7a, ctrl).is_some());
+        f.claim(":1.5", vec![]);
+        assert_eq!(f.claimed(0x7a, ctrl), None);
     }
 }

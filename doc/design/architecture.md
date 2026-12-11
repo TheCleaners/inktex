@@ -191,6 +191,16 @@ org.inktex.Frontend1            (bus name org.inktex.Frontend, object
       the input context used last and commits it on the next focus-in
       errors: org.inktex.Frontend1.Error.NoTarget when no input context
               was ever used
+  Claim(as shortcuts)
+      the caller takes these shortcuts (`<Control>z`) from the
+      application: the frontend keeps them from every input context,
+      whichever input method is active, and signals them. Replaces what
+      the caller claimed before; none releases them; they are released
+      too when the caller leaves the bus. The window pad claims its undo
+      shortcut while it has ink.
+      errors: org.inktex.Frontend1.Error.InvalidShortcut
+  signal ShortcutPressed(s shortcut)
+      a claimed shortcut was pressed (as the caller wrote it)
   sketch, for later:
   signal TargetChanged(b has_target)
   OpenPad()                     the frontend's hotkey or menu opens the pad
@@ -211,6 +221,9 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
       formula, or not pinned; inktex-core's closes_after_insert)
   Once()                        the pad was opened for one formula
                                 (inktex-pad --once)
+  GetUndoShortcut() -> (s shortcut)
+      the setting (`<Control>z`; empty for none): the extension holds it
+      while the pad has ink, and calls Undo
   GetPinned() -> (b pinned)
   SetPinned(b pinned)           remembered in pad.json with the placement
   GetState() -> (s status, s message, as candidates, aa(dd) strokes)

@@ -284,6 +284,7 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
             ink::set_once(ink);
             reply(conn, &header, &()).await
         }
+        "GetUndoShortcut" => reply(conn, &header, &crate::settings().pad.undo_shortcut).await,
         "GetPinned" => reply(conn, &header, &crate::placement::pinned()).await,
         "SetPinned" => match body.deserialize::<bool>() {
             Ok(pinned) => {

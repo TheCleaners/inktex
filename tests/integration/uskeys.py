@@ -3,6 +3,7 @@
 Shared by the input helpers. Characters a US keyboard lacks have no code.
 """
 KEY_LEFTSHIFT = 42
+KEY_LEFTCTRL = 29
 # Seconds between typed characters: faster than any typist, slow enough
 # that the input method sees the application acknowledge each change
 # before the next key, as with real typing.

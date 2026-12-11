@@ -250,6 +250,32 @@ def main():
 
     # The extension's settings button opens InkTeX Settings, through its
     # desktop entry (here one that records being started).
+    # While the pad has ink, Ctrl+Z (the default undo shortcut) undoes the
+    # last stroke and the application does not see it; with an empty pad
+    # the application gets it.
+    started = count("ink", "ready shell")
+    session.show_pad(gtk_env)
+    inktest.wait_for(lambda: count("ink", "ready shell") > started, what="the ink service")
+    session.draw_stroke()
+    inktest.wait_for(lambda: log_has("shell", "undo shortcut <Control>z held"),
+                     what="the undo shortcut held")
+    probe.settle()
+    before = last_text()
+    undos = count("ink", "inktex-pad: undo")
+    keys.ctrl("z")
+    inktest.wait_for(lambda: count("ink", "inktex-pad: undo") > undos, what="the stroke undone")
+    inktest.wait_for(lambda: log_has("shell", "undo shortcut released"),
+                     what="the shortcut released with the pad empty")
+    probe.settle()
+    checks.true("with ink on the pad, Ctrl+Z undoes a stroke, not the application's text",
+                log_has("shell", "undo by shortcut") and last_text() == before)
+    probe.forget()
+    keys.ctrl("z")
+    probe.until(lambda line: line.startswith("TEXT "), "the application's undo")
+    checks.true("with an empty pad, Ctrl+Z goes to the application",
+                last_text() != before
+                and count("ink", "inktex-pad: undo") == undos + 1)
+
     if os.path.exists(gnomesession.PREFS_HOST):
         started = os.path.join(work, "settings-started")
         with open(os.path.join(session.apps, "applications", "org.inktex.Settings.desktop"),

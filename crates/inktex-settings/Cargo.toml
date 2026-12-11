@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 inktex-config.workspace = true
+inktex-core.workspace = true
 # 4.10: accessible relations (the build requires GTK 4.12 for the pad anyway).
 gtk4 = { workspace = true, features = ["v4_10"] }
 

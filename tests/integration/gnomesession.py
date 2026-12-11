@@ -79,6 +79,14 @@ class RemoteDesktop:
             self._keycode(uskeys.KEY_LEFTSHIFT, False)
         time.sleep(uskeys.KEY_INTERVAL)
 
+    def ctrl(self, ch):
+        """Ctrl and the key for `ch`."""
+        self._keycode(uskeys.KEY_LEFTCTRL, True)
+        self._keycode(uskeys.KEYCODES[ch], True)
+        self._keycode(uskeys.KEYCODES[ch], False)
+        self._keycode(uskeys.KEY_LEFTCTRL, False)
+        time.sleep(uskeys.KEY_INTERVAL)
+
     def type(self, text):
         for ch in text:
             stroke = uskeys.strokes(ch)

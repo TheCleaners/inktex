@@ -46,6 +46,14 @@ until it is installed again, the recognizer uses the automatic choice.
 .B Use the GPU
 Whether the recognizer may use the GPU, when ONNX Runtime can.
 .TP
+.B Undo shortcut
+While the pad has ink, this key undoes the last stroke instead of
+reaching the application (see
+.BR inktex\-pad (1)).
+Press the button, then the new shortcut; Escape keeps the old one.
+A key that types needs Control, Alt or Super with it.
+The button beside it sets no shortcut.
+.TP
 .B Save formulas for testing
 Each candidate you pick on the pad is saved with the ink it was
 recognized from (see
@@ -71,6 +79,7 @@ gpu = true            # use the GPU when ONNX Runtime can
 .sp
 [pad]
 record = false        # save picked formulas with their ink
+undo_shortcut = "<Control>z"  # "": none
 .EE
 .RE
 .PP

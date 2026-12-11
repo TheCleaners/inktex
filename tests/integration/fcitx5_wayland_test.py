@@ -434,6 +434,32 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     probe.until(text_is(after_commit + "q"), "typing after the commit")
     checks.eq("the entry keeps focus after a commit", last_text(), after_commit + "q")
 
+    # While the pad has ink, Ctrl+Z (the default undo shortcut) undoes the
+    # last stroke: the pad claims it from fcitx5, which keeps it from the
+    # application. With an empty pad the application gets it.
+    pad.forget()
+    keys.send(f"move {x + w // 2} {y + h // 4}")
+    keys.send("down")
+    for i in range(1, 11):
+        keys.send(f"move {x + w // 2 + i * w // 40} {y + h // 4 + i * h // 40}")
+    keys.send("up")
+    pad.until(lambda line: line == 'inktex-pad: claimed ["<Control>z"]',
+              "the undo shortcut claimed")
+    probe.settle()
+    before = last_text()
+    keys.send("ctrl z")
+    pad.until(lambda line: line == "inktex-pad: undo by shortcut", "the stroke undone")
+    pad.until(lambda line: line == "inktex-pad: claimed []", "the shortcut released")
+    probe.settle()
+    checks.eq("with ink on the pad, Ctrl+Z undoes a stroke, not the application's text",
+              last_text(), before)
+    probe.forget()
+    keys.send("ctrl z")
+    probe.until(lambda line: line.startswith("TEXT "), "the application's undo")
+    checks.true("with an empty pad, Ctrl+Z goes to the application",
+                last_text() != before
+                and sum(line == "inktex-pad: undo by shortcut" for line in pad.lines) == 1)
+
     if keys.has_touch:
         # A finger draws too.
         pad.forget()

@@ -26,6 +26,7 @@ pub fn settings() -> inktex_config::Config {
     inktex_config::read("inktex-pad")
 }
 
+mod claims;
 mod dbus;
 mod ink;
 mod placement;
