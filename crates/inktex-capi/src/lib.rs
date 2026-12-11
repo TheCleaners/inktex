@@ -317,6 +317,25 @@ mod tests {
     }
 
     #[test]
+    fn paging_and_cursor() {
+        let t = inktex_tex_new();
+        typed(t, &[u32::from(b'\\'), u32::from(b'a')]);
+        // SAFETY: t is live until freed.
+        unsafe {
+            assert!(inktex_tex_page_size(t) >= 1);
+            assert_eq!(inktex_tex_page_start(t), 0);
+            assert_eq!(inktex_tex_cursor(t), -1);
+            assert!(inktex_tex_process_key(t, 0xff54, 0)); // Down
+            assert_eq!(inktex_tex_cursor(t), 0);
+            let all = INKTEX_MOD_SHIFT | INKTEX_MOD_CONTROL | INKTEX_MOD_ALT | INKTEX_MOD_SUPER;
+            inktex_tex_process_key(t, 0x62, all);
+            inktex_tex_process_key(t, 0xff1b, 0); // Escape
+            assert_eq!(s(inktex_tex_preedit(t)), "");
+            inktex_tex_free(t);
+        }
+    }
+
+    #[test]
     fn null_handles_are_harmless() {
         let null = std::ptr::null_mut();
         // SAFETY: null is allowed everywhere.
@@ -324,6 +343,12 @@ mod tests {
             assert!(!inktex_tex_process_key(null, 0x61, 0));
             assert_eq!(s(inktex_tex_preedit(null)), "");
             assert_eq!(inktex_tex_candidate_count(null), 0);
+            assert!(!inktex_tex_select_on_page(null, 0));
+            assert_eq!(s(inktex_tex_commit(null)), "");
+            assert_eq!(s(inktex_tex_candidate_label(null, 0)), "");
+            assert_eq!(inktex_tex_page_size(null), 1);
+            assert_eq!(inktex_tex_page_start(null), 0);
+            assert_eq!(inktex_tex_cursor(null), -1);
             inktex_tex_reset(null);
             inktex_tex_free(null);
         }

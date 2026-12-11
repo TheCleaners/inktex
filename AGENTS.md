@@ -62,6 +62,7 @@ cargo test --workspace                  # unit tests without CMake
 cargo clippy --workspace --all-targets  # must be clean
 ctest --test-dir build -L memcheck      # C/C++ tests under Valgrind
 tools/memcheck.sh                       # Rust unit tests under Valgrind
+tools/miri.sh                           # C ABI unit tests under Miri (nightly)
 ```
 
 `tools/container-test.sh` runs the build and the whole suite on Fedora in
@@ -75,7 +76,8 @@ cmake -S . -B build-asan -G Ninja -DINKTEX_SANITIZE=address,undefined
 cmake --build build-asan && ctest --test-dir build-asan
 ```
 
-Run both before changing the C ABI or the fcitx5 addon.
+Run both before changing the C ABI or the fcitx5 addon, and `tools/miri.sh`
+before changing the C ABI.
 
 Concurrent protocols are modelled in TLA+ (`doc/formal/`). Changing one
 (for example the recognizer's idle exit) means changing its specification

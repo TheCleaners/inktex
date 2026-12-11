@@ -44,6 +44,11 @@ Tests run locally with CTest; there is no CI. They fall into two suites:
     programs under Valgrind (definite and indirect leaks, invalid accesses).
   - Rust unit tests run under Valgrind with `tools/memcheck.sh`, since
     Rust's sanitizers need a nightly compiler.
+  - The C ABI's unsafe code runs under Miri with `tools/miri.sh` (nightly
+    with the miri component; exit 77 without it). Miri checks every
+    dereference at the boundary against Rust's aliasing and lifetime rules
+    and fails on leaks; its unit tests call every exported function,
+    including with null handles.
   - Growth over time: `inktex-recognizer bench --repeat N` reports resident
     memory after warm-up and its change after N recognitions. Growth that
     keeps rising with N is a leak; a fixed step is arena warm-up. `perf`
