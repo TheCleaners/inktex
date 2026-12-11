@@ -3,6 +3,9 @@
 inktex\-pad \- drawing pad for handwritten math input
 .SH SYNOPSIS
 .B inktex\-pad
+.RB [ \-\-window ]
+.br
+.B inktex\-pad \-\-shell
 .br
 .B inktex\-pad
 .BR \-\-version " | " \-\-help
@@ -42,13 +45,34 @@ When no input method is there to take it (InkTeX is not the active input
 method, or the framework does not support the pad yet), the candidate is
 copied to the clipboard instead, and the pad says so.
 .SS Keyboard focus
+The pad never takes the keyboard where the desktop allows it, so the
+application keeps the cursor while you draw:
+.IP \(bu 2
+On GNOME, the InkTeX Shell extension draws the pad as part of the shell.
+.B inktex\-pad
+asks the extension to show it and exits; the extension starts
+.B "inktex\-pad \-\-shell"
+in the background to hold the ink.
+Enable the extension with
+.BR "gnome\-extensions enable inktex@thecleaners.github.io" ,
+and log in again.
+.IP \(bu 2
 On KDE Plasma and on wlroots compositors such as sway, the pad is a layer
-surface that never takes the keyboard: the application keeps the cursor
-while you draw.
-Elsewhere the pad is an ordinary window; it takes the keyboard when
-clicked, and the input method inserts the candidate once the application
-has it back.
+surface.
+.PP
+Elsewhere, and on GNOME without the extension, the pad is an ordinary
+window; it takes the keyboard when clicked, and the input method inserts
+the candidate once the application has it back.
 .SH OPTIONS
+.TP
+.B \-\-window
+Open the pad as a window, even where the GNOME Shell extension runs.
+.TP
+.B \-\-shell
+Hold the ink for the GNOME Shell extension, on the session bus as
+.BR org.inktex.Ink ,
+until the extension closes the pad.
+D-Bus starts it in this mode; it is not meant to be run by hand.
 .TP
 .B \-\-version
 Print the version and exit.
@@ -60,14 +84,29 @@ Print a usage summary and exit.
 .B INKTEX_DEBUG
 When set, print what the pad does (strokes, recognition, commits) to
 standard output.
+.SH FILES
+.TP
+.I /usr/share/gnome\-shell/extensions/inktex@thecleaners.github.io/
+The GNOME Shell extension.
+.TP
+.I /usr/share/dbus\-1/services/org.inktex.Ink.service
+Starts
+.B "inktex\-pad \-\-shell"
+for the extension.
 .SH EXIT STATUS
 .TP
 .B 0
-The pad was closed.
+The pad was closed, or the GNOME Shell extension showed it.
+.TP
+.B 1
+With
+.BR \-\-shell :
+no session bus, or another instance holds the ink.
+.TP
+.B 2
+An unknown argument.
 .SH BUGS
-GNOME needs a Shell extension pad to keep the keyboard with the
-application; it is not written yet, so there the pad takes the keyboard
-when clicked.
+The GNOME Shell extension supports GNOME 51.
 .SH SEE ALSO
 .BR inktex (7),
 .BR inktex\-recognizer (1),

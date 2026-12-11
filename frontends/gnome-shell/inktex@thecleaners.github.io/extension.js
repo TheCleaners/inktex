@@ -1,0 +1,337 @@
+// InkTeX drawing pad for GNOME Shell.
+//
+// The pad is shell chrome, like the on-screen keyboard: it never takes key
+// focus, so the application keeps typing focus while the user draws. Only
+// drawing lives here. The ink, recognition and commits belong to
+// `inktex-pad --shell` (org.inktex.Ink1), which D-Bus starts on first use;
+// the strokes drawn come back from it, so it holds the only copy.
+//
+// `inktex-pad` asks for the pad through org.inktex.Shell1.Show, so the same
+// command opens it on every desktop.
+
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+
+const CANVAS_WIDTH = 640;
+const CANVAS_HEIGHT = 220;
+
+const INK_NAME = 'org.inktex.Ink';
+const INK_PATH = '/org/inktex/Ink1';
+const INK_IFACE = 'org.inktex.Ink1';
+
+const SHELL_NAME = 'org.inktex.Shell';
+const SHELL_PATH = '/org/inktex/Shell1';
+const SHELL_IFACE_XML = `
+<node>
+  <interface name="org.inktex.Shell1">
+    <method name="Show"/>
+    <method name="Hide"/>
+  </interface>
+</node>`;
+
+const STATUS_TEXT = {
+    empty: 'Draw a formula',
+    recognizing: 'Recognizing…',
+    ready: 'Click a candidate to insert it',
+};
+
+// Point pressure when the device reports none (inktex-core's NO_PRESSURE).
+const NO_PRESSURE = -1;
+
+const DEBUG = GLib.getenv('INKTEX_DEBUG') !== null;
+
+function debug(message) {
+    if (DEBUG)
+        console.log(`inktex-shell: ${message}`);
+}
+
+/** Calls org.inktex.Ink1, starting inktex-pad --shell if needed. */
+function callInk(method, params = null, replyType = null) {
+    return new Promise((resolve, reject) => {
+        Gio.DBus.session.call(INK_NAME, INK_PATH, INK_IFACE, method, params,
+            replyType ? new GLib.VariantType(replyType) : null,
+            Gio.DBusCallFlags.NONE, -1, null, (conn, res) => {
+                try {
+                    resolve(conn.call_finish(res));
+                } catch (e) {
+                    reject(e);
+                }
+            });
+    });
+}
+
+class Pad {
+    constructor() {
+        this._strokes = [];
+        this._current = null;
+        this._t0 = null;
+        this._signal = 0;
+
+        this.actor = new St.BoxLayout({
+            style_class: 'inktex-pad',
+            orientation: Clutter.Orientation.VERTICAL,
+            reactive: true,
+            visible: false,
+        });
+        this._canvas = new St.DrawingArea({
+            style_class: 'inktex-canvas',
+            reactive: true,
+            width: CANVAS_WIDTH,
+            height: CANVAS_HEIGHT,
+        });
+        this._canvas.connect('repaint', area => this._draw(area));
+        this._canvas.connect('button-press-event', (_a, e) => this._press(e));
+        this._canvas.connect('motion-event', (_a, e) => this._motion(e));
+        this._canvas.connect('button-release-event', (_a, e) => this._release(e));
+        this._canvas.connect('touch-event', (_a, e) => this._touch(e));
+
+        this._candidates = new St.BoxLayout({style_class: 'inktex-row'});
+        this._status = new St.Label({
+            style_class: 'inktex-status',
+            text: STATUS_TEXT.empty,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        const tools = new St.BoxLayout({style_class: 'inktex-row'});
+        tools.add_child(this._status);
+        tools.add_child(this._tool('edit-undo-symbolic', () => callInk('Undo').catch(e => this._failed(e))));
+        tools.add_child(this._tool('edit-clear-all-symbolic', () => callInk('Clear').catch(e => this._failed(e))));
+        tools.add_child(this._tool('window-close-symbolic', () => this.hide()));
+
+        this.actor.add_child(this._canvas);
+        this.actor.add_child(this._candidates);
+        this.actor.add_child(tools);
+        // Above the windows; chrome takes the pointer where it is.
+        Main.layoutManager.addTopChrome(this.actor);
+    }
+
+    _tool(icon, action) {
+        const button = new St.Button({
+            style_class: 'button',
+            can_focus: false,
+            child: new St.Icon({icon_name: icon, icon_size: 16}),
+        });
+        button.connect('clicked', action);
+        return button;
+    }
+
+    destroy() {
+        this.hide();
+        this.actor.destroy();
+    }
+
+    show() {
+        if (this.actor.visible) {
+            debug('already shown');
+            return;
+        }
+        this._signal = Gio.DBus.session.signal_subscribe(INK_NAME, INK_IFACE, 'Changed',
+            INK_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _s, _p, _i, _n, params) => this._update(params.deepUnpack()));
+        this.actor.show();
+        this._place();
+        callInk('GetState', null, '(ssasaa(dd))')
+            .then(state => this._update(state.deepUnpack()))
+            .catch(e => this._failed(e));
+        debug('shown');
+    }
+
+    hide() {
+        if (!this.actor.visible)
+            return;
+        this.actor.hide();
+        if (this._signal) {
+            Gio.DBus.session.signal_unsubscribe(this._signal);
+            this._signal = 0;
+        }
+        // The ink goes with the pad: the next one starts empty.
+        Gio.DBus.session.call(INK_NAME, INK_PATH, INK_IFACE, 'Close', null, null,
+            Gio.DBusCallFlags.NO_AUTO_START, -1, null, null);
+        this._current = null;
+        debug('hidden');
+    }
+
+    /** Bottom centre of the primary monitor, above the windows. */
+    _place() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor)
+            return;
+        const [, width] = this.actor.get_preferred_width(-1);
+        const [, height] = this.actor.get_preferred_height(width);
+        this.actor.set_position(
+            Math.floor(monitor.x + (monitor.width - width) / 2),
+            Math.floor(monitor.y + monitor.height - height));
+        if (DEBUG)
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => this._reportGeometry());
+    }
+
+    /** For tests: where the canvas and candidates are on the screen. */
+    _reportGeometry() {
+        if (!this.actor.visible)
+            return GLib.SOURCE_REMOVE;
+        const actors = [['canvas', this._canvas],
+            ...this._candidates.get_children().map(b => [b.name, b])];
+        for (const [name, actor] of actors) {
+            const [x, y] = actor.get_transformed_position();
+            const [w, h] = actor.get_transformed_size();
+            debug(`geometry ${name} ${Math.round(x)} ${Math.round(y)} ${Math.round(w)} ${Math.round(h)}`);
+        }
+        return GLib.SOURCE_REMOVE;
+    }
+
+    _update([status, message, candidates, strokes]) {
+        this._strokes = strokes;
+        this._canvas.queue_repaint();
+        this._status.text = status === 'failed'
+            ? `Not recognized: ${message}` : STATUS_TEXT[status] ?? status;
+        this._candidates.destroy_all_children();
+        candidates.forEach((latex, i) => {
+            const button = new St.Button({
+                style_class: 'button',
+                label: latex,
+                name: `candidate${i}`,
+                can_focus: false,
+            });
+            button.connect('clicked', () => this._choose(i));
+            this._candidates.add_child(button);
+        });
+        debug(`status ${status} candidates ${JSON.stringify(candidates)}`);
+        this._place();
+    }
+
+    async _choose(index) {
+        try {
+            const reply = await callInk('Choose', new GLib.Variant('(u)', [index]), '(sb)');
+            const [text, committed] = reply.deepUnpack();
+            if (text && !committed) {
+                St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
+                this._status.text = `Copied ${text} to the clipboard: no input method took it`;
+            }
+        } catch (e) {
+            this._failed(e);
+        }
+    }
+
+    _failed(error) {
+        this._status.text = `InkTeX is not available: ${error.message}`;
+        debug(`error ${error.message}`);
+    }
+
+    // Drawing. Times count from the pad's first point, as in the window.
+
+    _point(event) {
+        const [sx, sy] = event.get_coords();
+        const [, x, y] = this._canvas.transform_stage_point(sx, sy);
+        const time = event.get_time();
+        this._t0 ??= time;
+        return [x, y, time - this._t0, NO_PRESSURE];
+    }
+
+    _begin(event) {
+        this._current = [this._point(event)];
+        this._canvas.queue_repaint();
+        return Clutter.EVENT_STOP;
+    }
+
+    _extend(event) {
+        if (this._current) {
+            this._current.push(this._point(event));
+            this._canvas.queue_repaint();
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    _finish() {
+        const stroke = this._current;
+        this._current = null;
+        if (stroke) {
+            debug(`stroke ${stroke.length} points`);
+            callInk('AddStroke', new GLib.Variant('(a(dddd))', [stroke]))
+                .catch(e => this._failed(e));
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    _press(event) {
+        return event.get_button() === Clutter.BUTTON_PRIMARY ? this._begin(event) : Clutter.EVENT_PROPAGATE;
+    }
+
+    _motion(event) {
+        return this._extend(event);
+    }
+
+    _release(event) {
+        if (this._current)
+            this._current.push(this._point(event));
+        return this._finish();
+    }
+
+    _touch(event) {
+        switch (event.type()) {
+        case Clutter.EventType.TOUCH_BEGIN:
+            return this._begin(event);
+        case Clutter.EventType.TOUCH_UPDATE:
+            return this._extend(event);
+        case Clutter.EventType.TOUCH_END:
+            return this._finish();
+        case Clutter.EventType.TOUCH_CANCEL:
+            this._current = null;
+            this._canvas.queue_repaint();
+            return Clutter.EVENT_STOP;
+        default:
+            return Clutter.EVENT_PROPAGATE;
+        }
+    }
+
+    _draw(area) {
+        const cr = area.get_context();
+        const [width, height] = area.get_surface_size();
+        cr.setSourceRGB(1, 1, 1);
+        cr.rectangle(0, 0, width, height);
+        cr.fill();
+        cr.setSourceRGB(0, 0, 0);
+        cr.setLineWidth(3);
+        cr.setLineCap(1); // round
+        cr.setLineJoin(1); // round
+        const strokes = this._current ? [...this._strokes, this._current] : this._strokes;
+        for (const points of strokes) {
+            if (points.length === 0)
+                continue;
+            const [x0, y0] = points[0];
+            cr.moveTo(x0, y0);
+            if (points.length === 1)
+                cr.lineTo(x0 + 0.1, y0);
+            for (const [x, y] of points.slice(1))
+                cr.lineTo(x, y);
+            cr.stroke();
+        }
+        cr.$dispose();
+    }
+}
+
+export default class InkTeXExtension extends Extension {
+    enable() {
+        this._pad = new Pad();
+        this._service = Gio.DBusExportedObject.wrapJSObject(SHELL_IFACE_XML, {
+            Show: () => this._pad.show(),
+            Hide: () => this._pad.hide(),
+        });
+        this._service.export(Gio.DBus.session, SHELL_PATH);
+        this._name = Gio.bus_own_name_on_connection(Gio.DBus.session, SHELL_NAME,
+            Gio.BusNameOwnerFlags.NONE, null, null);
+        debug('enabled');
+    }
+
+    disable() {
+        Gio.bus_unown_name(this._name);
+        this._service.unexport();
+        this._service = null;
+        this._pad.destroy();
+        this._pad = null;
+    }
+}

@@ -133,6 +133,17 @@ if(_pad_crate)
   install(PROGRAMS $<TARGET_FILE:inktex-pad>
           DESTINATION "${CMAKE_INSTALL_BINDIR}"
           COMPONENT pad)
+  # On GNOME the Shell extension draws the pad; `inktex-pad --shell`,
+  # started by D-Bus, holds its ink.
+  set(INKTEX_PAD_EXEC "${CMAKE_INSTALL_FULL_BINDIR}/inktex-pad")
+  configure_file(dist/dbus/org.inktex.Ink.service.in
+                 "${CMAKE_BINARY_DIR}/org.inktex.Ink.service" @ONLY)
+  install(FILES "${CMAKE_BINARY_DIR}/org.inktex.Ink.service"
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
+          COMPONENT pad)
+  install(DIRECTORY frontends/gnome-shell/inktex@thecleaners.github.io
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/gnome-shell/extensions"
+          COMPONENT pad)
 endif()
 
 # --- Manual pages --------------------------------------------------------
@@ -276,6 +287,14 @@ if(BUILD_TESTING)
                      $<TARGET_FILE:inktex-recognizer>)
     set_tests_properties(recognizer_dbus PROPERTIES
                          LABELS integration TIMEOUT 120 SKIP_RETURN_CODE 77)
+    if(_pad_crate)
+      add_test(NAME gnome_shell
+               COMMAND "${Python3_EXECUTABLE}" "${_it}/gnome_shell_test.py"
+                       $<TARGET_FILE:inktex-ibus> $<TARGET_FILE:inktex-pad>
+                       $<TARGET_FILE:inktex-recognizer>)
+      set_tests_properties(gnome_shell PROPERTIES
+                           LABELS integration TIMEOUT 180 SKIP_RETURN_CODE 77)
+    endif()
     if(_fcitx5)
       # With the pad: drawing, candidates and committing through fcitx5.
       set(_pad_args "")

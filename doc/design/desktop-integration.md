@@ -64,18 +64,35 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
 - **How the on-screen keyboard does it:** GNOME's own on-screen keyboard
   avoids the problem by being a Clutter actor inside gnome-shell. InkTeX
   does the same.
-- **The pad extension:**
-  - Adds an `St.DrawingArea` as chrome through `Main.layoutManager`.
-  - Never calls `grab_key_focus()` or `pushModal()`, so focus stays with
-    the application.
-  - Sends strokes to the active frontend over D-Bus. The engine does the
+- **The pad extension** (`frontends/gnome-shell/`):
+  - Adds the pad (an `St.DrawingArea`, candidate buttons and tool
+    buttons) as top chrome through `Main.layoutManager`, at the bottom of
+    the primary monitor.
+  - Never calls `grab_key_focus()` or `pushModal()`, takes no stage grab,
+    and its buttons cannot take focus, so focus stays with the
+    application.
+  - Sends each finished stroke to `inktex-pad --shell` (`org.inktex.Ink1`,
+    D-Bus activated), which holds the ink session, recognizes, and commits
+    the chosen candidate through the IBus engine. The engine does the
     commit, which also reaches XWayland and IM-module clients.
+  - Serves `org.inktex.Shell1` so that `inktex-pad` shows it.
+- **Focus on GNOME is one input context:** gnome-shell is IBus's only
+  client and talks to it through a single input context for all
+  applications, so "the context used last" is the shell's, whichever
+  application had it.
+- **The engine must be installed:** gnome-shell offers only engines that
+  IBus lists, and IBus lists only engines from component files. An engine
+  registered at run time (`inktex-ibus` by hand) works with `ibus engine`
+  but cannot be picked as a GNOME input source.
 - **Costs:**
   - The extension API changes with GNOME releases, so the extension needs
     maintenance for each supported GNOME version.
   - Publishing on extensions.gnome.org requires review.
 - **Keep the extension small:** canvas, candidate strip and D-Bus calls
-  only. No recognition logic lives in it.
+  only. No recognition logic lives in it, and it keeps no strokes of its
+  own beyond the one being drawn.
+- **Supported versions:** the extension declares the GNOME Shell versions
+  the `gnome_shell` test has run on (51).
 
 ### KDE Plasma and wlroots: layer-shell pad
 - **The surface:** both KWin and wlroots implement `wlr-layer-shell`. A

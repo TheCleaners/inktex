@@ -1,0 +1,223 @@
+//! The pad on GNOME. GNOME has no layer-shell, so the InkTeX Shell extension
+//! draws the pad inside gnome-shell, where it never takes the keyboard from
+//! the application. The extension only draws: this program, started as
+//! `inktex-pad --shell` by D-Bus activation, holds the ink behind
+//! `org.inktex.Ink1` and does everything else, as the window does.
+
+use gtk4::glib;
+use inktex_core::ink::Point;
+use zbus::message::Type;
+use zbus::{Connection, Message};
+
+use crate::ink::{self, SharedInk};
+
+pub const BUS_NAME: &str = "org.inktex.Ink";
+pub const OBJECT_PATH: &str = "/org/inktex/Ink1";
+pub const INTERFACE: &str = "org.inktex.Ink1";
+
+/// What the extension serves, to show and hide its pad.
+const EXTENSION_NAME: &str = "org.inktex.Shell";
+const EXTENSION_PATH: &str = "/org/inktex/Shell1";
+const EXTENSION_INTERFACE: &str = "org.inktex.Shell1";
+
+/// Asks the Shell extension to show its pad. False when it is not running
+/// (not GNOME, or the extension is off): the caller opens a window.
+pub fn show() -> bool {
+    let shown = zbus::block_on(async {
+        let conn = Connection::session().await?;
+        conn.call_method(
+            Some(EXTENSION_NAME),
+            EXTENSION_PATH,
+            Some(EXTENSION_INTERFACE),
+            "Show",
+            &(),
+        )
+        .await
+        .map(|_| ())
+    });
+    match shown {
+        Ok(()) => {
+            debug!("shown by the Shell extension");
+            true
+        }
+        Err(e) => {
+            debug!("no Shell extension ({e}): opening a window");
+            false
+        }
+    }
+}
+
+/// Serves `org.inktex.Ink1` until `Close`, or until the bus goes.
+pub fn serve() -> glib::ExitCode {
+    let main_loop = glib::MainLoop::new(None, false);
+    let failed = std::rc::Rc::new(std::cell::Cell::new(false));
+    {
+        let (main_loop, failed) = (main_loop.clone(), failed.clone());
+        glib::MainContext::default().spawn_local(async move {
+            if let Err(e) = run().await {
+                eprintln!("inktex-pad: {e}");
+                failed.set(true);
+            }
+            main_loop.quit();
+        });
+    }
+    main_loop.run();
+    if failed.get() {
+        glib::ExitCode::FAILURE
+    } else {
+        glib::ExitCode::SUCCESS
+    }
+}
+
+async fn run() -> Result<(), String> {
+    let conn = Connection::session()
+        .await
+        .map_err(|e| format!("no session bus: {e}"))?;
+    let ink = ink::new(Some(conn.clone()));
+    {
+        let conn = conn.clone();
+        let weak = std::rc::Rc::downgrade(&ink);
+        ink::set_listener(&ink, move || {
+            let Some(ink) = weak.upgrade() else { return };
+            let state = ink::state(&ink);
+            debug!("status {} candidates {:?}", state.0, state.2);
+            let conn = conn.clone();
+            glib::MainContext::default().spawn_local(async move {
+                let sent = conn
+                    .emit_signal(None::<()>, OBJECT_PATH, INTERFACE, "Changed", &state)
+                    .await;
+                if let Err(e) = sent {
+                    debug!("cannot send Changed: {e}");
+                }
+            });
+        });
+    }
+    // Calls are read before the name is owned, so none is missed.
+    let mut calls = zbus::MessageStream::from(&conn);
+    conn.request_name(BUS_NAME)
+        .await
+        .map_err(|e| format!("cannot own {BUS_NAME}: {e}"))?;
+    debug!("ready shell");
+    while let Some(msg) = next(&mut calls).await {
+        let Ok(msg) = msg else { continue };
+        if msg.message_type() != Type::MethodCall {
+            continue;
+        }
+        if dispatch(&conn, &ink, msg).await == Flow::Close {
+            debug!("closed");
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[derive(PartialEq, Eq)]
+enum Flow {
+    Continue,
+    Close,
+}
+
+type StrokePoints = Vec<(f64, f64, f64, f64)>;
+
+async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
+    let header = msg.header();
+    let ours = header.path().is_some_and(|p| p.as_str() == OBJECT_PATH)
+        && header.interface().is_none_or(|i| i.as_str() == INTERFACE);
+    let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+    if !ours {
+        // Peer pings and the like: the bus sends them to everyone.
+        if header
+            .interface()
+            .is_some_and(|i| i == "org.freedesktop.DBus.Peer")
+            && member == "Ping"
+        {
+            let _ = conn.reply(&header, &()).await;
+        } else {
+            let _ = conn
+                .reply_error(
+                    &header,
+                    "org.freedesktop.DBus.Error.UnknownObject",
+                    &format!("no {member} here"),
+                )
+                .await;
+        }
+        return Flow::Continue;
+    }
+    let body = msg.body();
+    let reply = match member.as_str() {
+        "AddStroke" => match body.deserialize::<StrokePoints>() {
+            Ok(points) => {
+                let points = points
+                    .into_iter()
+                    .map(|(x, y, t, pressure)| {
+                        let mut p = Point::new(x, y, t);
+                        p.pressure = pressure;
+                        p
+                    })
+                    .collect();
+                ink::add_stroke(ink, points);
+                conn.reply(&header, &()).await
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
+        "Undo" => {
+            ink::undo(ink);
+            conn.reply(&header, &()).await
+        }
+        "Clear" => {
+            ink::clear(ink);
+            conn.reply(&header, &()).await
+        }
+        "GetState" => conn.reply(&header, &ink::state(ink)).await,
+        "Choose" => match body.deserialize::<u32>() {
+            // The commit takes a round trip to the frontend: answer when
+            // it is done, without holding up other calls.
+            Ok(index) => {
+                let (conn, ink, msg) = (conn.clone(), ink.clone(), msg.clone());
+                glib::MainContext::default().spawn_local(async move {
+                    let answer = match ink::choose(&ink, index as usize).await {
+                        Some((text, sent)) => (text, sent.is_ok()),
+                        None => (String::new(), false),
+                    };
+                    let _ = conn.reply(&msg.header(), &answer).await;
+                });
+                Ok(())
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
+        "Close" => {
+            let _ = conn.reply(&header, &()).await;
+            return Flow::Close;
+        }
+        _ => {
+            conn.reply_error(
+                &header,
+                "org.freedesktop.DBus.Error.UnknownMethod",
+                &format!("no method {member}"),
+            )
+            .await
+        }
+    };
+    if let Err(e) = reply {
+        debug!("cannot reply to {member}: {e}");
+    }
+    Flow::Continue
+}
+
+async fn invalid(
+    conn: &Connection,
+    header: &zbus::message::Header<'_>,
+    e: impl std::fmt::Display,
+) -> zbus::Result<()> {
+    conn.reply_error(
+        header,
+        "org.freedesktop.DBus.Error.InvalidArgs",
+        &e.to_string(),
+    )
+    .await
+}
+
+async fn next(stream: &mut zbus::MessageStream) -> Option<zbus::Result<Message>> {
+    std::future::poll_fn(|cx| futures_core::Stream::poll_next(std::pin::Pin::new(&mut *stream), cx))
+        .await
+}

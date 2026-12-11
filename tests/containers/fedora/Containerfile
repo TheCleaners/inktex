@@ -12,7 +12,7 @@ RUN dnf -y install --setopt=install_weak_deps=False \
         onnxruntime-devel \
         dbus-daemon dbus-tools python3 python3-gobject gobject-introspection gtk4 \
         sway grim python3-pywayland wayland-devel \
-        kwin plasma-wayland-protocols \
+        kwin plasma-wayland-protocols gnome-shell \
     && dnf clean all
 
 # The compositors carry cap_sys_nice (realtime scheduling), which a

@@ -1,0 +1,162 @@
+//! The ink session and what drives it: recognition once the pen rests, one
+//! request at a time, and commits through the frontend. The window and the
+//! GNOME Shell pad share it, so both behave the same.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk4::glib;
+use inktex_core::ink::Point;
+use inktex_core::session::{InkSession, Status};
+
+use crate::dbus;
+
+/// Recognize after the pen rests this long.
+pub const PAUSE: Duration = Duration::from_millis(350);
+
+pub struct Ink {
+    pub session: InkSession,
+    /// Bumped on every edit, so only the last pause triggers recognition.
+    generation: u64,
+    conn: Option<zbus::Connection>,
+    /// Called after every change to the session's state.
+    listener: Option<Rc<dyn Fn()>>,
+}
+
+pub type SharedInk = Rc<RefCell<Ink>>;
+
+pub fn new(conn: Option<zbus::Connection>) -> SharedInk {
+    Rc::new(RefCell::new(Ink {
+        session: InkSession::new(),
+        generation: 0,
+        conn,
+        listener: None,
+    }))
+}
+
+pub fn set_listener(ink: &SharedInk, f: impl Fn() + 'static) {
+    ink.borrow_mut().listener = Some(Rc::new(f));
+}
+
+/// Tells the listener; no borrow of the ink is held while it runs.
+fn changed(ink: &SharedInk) {
+    let listener = ink.borrow().listener.clone();
+    if let Some(f) = listener {
+        f();
+    }
+}
+
+/// The pen touched down: recognition waits for the next pause.
+pub fn pen_down(ink: &SharedInk) {
+    ink.borrow_mut().generation += 1;
+}
+
+pub fn add_stroke(ink: &SharedInk, points: Vec<Point>) {
+    let n = points.len();
+    if ink.borrow_mut().session.add_stroke(points) {
+        debug!("stroke {n} points");
+    }
+    edited(ink);
+}
+
+pub fn undo(ink: &SharedInk) {
+    ink.borrow_mut().session.undo();
+    edited(ink);
+}
+
+pub fn clear(ink: &SharedInk) {
+    ink.borrow_mut().session.clear();
+    edited(ink);
+}
+
+/// After any edit: tell the listener, and recognize once the pen rests.
+fn edited(ink: &SharedInk) {
+    changed(ink);
+    let generation = {
+        let mut i = ink.borrow_mut();
+        i.generation += 1;
+        i.generation
+    };
+    let weak = Rc::downgrade(ink);
+    glib::timeout_add_local_once(PAUSE, move || {
+        if let Some(ink) = weak.upgrade()
+            && ink.borrow().generation == generation
+        {
+            pump(&ink);
+        }
+    });
+}
+
+/// Sends the next recognition request, if one is due. The session allows
+/// one at a time; each answer pumps again.
+fn pump(ink: &SharedInk) {
+    let Some(req) = ink.borrow_mut().session.next_request() else {
+        return;
+    };
+    debug!("recognize {} strokes", req.strokes.len());
+    changed(ink);
+    let ink = ink.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let result = match connection(&ink).await {
+            Ok(conn) => dbus::recognize(&conn, &req).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = &result {
+            debug!("recognition failed: {e}");
+        }
+        ink.borrow_mut().session.finish(req.region, result);
+        changed(&ink);
+        pump(&ink);
+    });
+}
+
+/// Takes candidate `index` and commits it through the frontend. Returns
+/// the text, and why the frontend did not take it, if it did not.
+pub async fn choose(ink: &SharedInk, index: usize) -> Option<(String, Result<(), String>)> {
+    let text = ink.borrow_mut().session.take(index)?;
+    changed(ink);
+    let sent = match connection(ink).await {
+        Ok(conn) => dbus::commit(&conn, &text).await,
+        Err(e) => Err(e),
+    };
+    match &sent {
+        Ok(()) => debug!("commit {text:?} via frontend"),
+        Err(e) => debug!("commit {text:?} via clipboard ({e})"),
+    }
+    Some((text, sent))
+}
+
+/// The session bus connection, opened on first use.
+async fn connection(ink: &SharedInk) -> Result<zbus::Connection, String> {
+    if let Some(c) = ink.borrow().conn.clone() {
+        return Ok(c);
+    }
+    let conn = zbus::Connection::session()
+        .await
+        .map_err(|e| format!("no session bus: {e}"))?;
+    ink.borrow_mut().conn = Some(conn.clone());
+    Ok(conn)
+}
+
+/// The session's state as the shell pad receives it: a status name, a
+/// message for failures, the candidates, and the strokes to draw (x, y).
+pub type State = (String, String, Vec<String>, Vec<Vec<(f64, f64)>>);
+
+pub fn state(ink: &SharedInk) -> State {
+    let i = ink.borrow();
+    let strokes = i
+        .session
+        .document()
+        .strokes()
+        .values()
+        .map(|s| s.points.iter().map(|p| (p.x, p.y)).collect())
+        .collect();
+    let (status, message) = match i.session.status() {
+        Status::Empty => ("empty", String::new()),
+        Status::Recognizing => ("recognizing", String::new()),
+        Status::Ready => ("ready", String::new()),
+        Status::Failed(e) => ("failed", e),
+    };
+    (status.to_owned(), message, i.session.candidates(), strokes)
+}

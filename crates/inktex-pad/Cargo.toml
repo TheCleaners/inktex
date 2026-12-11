@@ -12,6 +12,7 @@ inktex-core.workspace = true
 zbus.workspace = true
 gtk4.workspace = true
 gtk4-layer-shell.workspace = true
+futures-core = "0.3"
 
 [lints]
 workspace = true

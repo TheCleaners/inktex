@@ -1,0 +1,23 @@
+.inktex-pad {
+  background-color: rgba(36, 36, 36, 0.96);
+  border-radius: 12px;
+  padding: 6px;
+  spacing: 6px;
+}
+
+.inktex-canvas {
+  background-color: white;
+  border-radius: 6px;
+}
+
+.inktex-row {
+  spacing: 6px;
+}
+
+.inktex-status {
+  color: #eeeeee;
+}
+
+.inktex-pad .button {
+  padding: 4px 10px;
+}

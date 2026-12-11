@@ -24,6 +24,9 @@ crates/inktex-ibus/     IBus frontend (Rust, zbus; no libibus)
   src/engine.rs         Factory / Engine / Service objects
 crates/inktex-capi/     C ABI of the core (staticlib + cbindgen header)
 crates/inktex-pad/      drawing pad (GTK4, wlr-layer-shell)
+  src/ink.rs            ink session, recognition and commits (both pads)
+  src/window.rs         the pad as a window or layer surface
+  src/shell.rs          org.inktex.Ink1 for the GNOME Shell extension
   src/dbus.rs           Recognizer1 and Frontend1 clients
 crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)
   src/manifest.rs       model directories and model.toml
@@ -33,6 +36,7 @@ crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)
   src/onnx.rs           ONNX Runtime backend (only module that uses ort)
   src/service.rs        org.inktex.Recognizer1
 frontends/fcitx5/       fcitx5 addon (C++20 over the C ABI) and its test
+frontends/gnome-shell/  GNOME Shell extension: the pad's drawing on GNOME
 dist/                   files installed as-is or after configure_file
   models/               model manifests (weights are downloaded, not committed)
 doc/design/             design documents
@@ -118,6 +122,10 @@ ibus engine inktex            # select it; switch back with your usual engine
   is denied workspace-wide; `inktex-capi` is the one exception, and uses
   it only to dereference handles crossing the boundary.
 - **C++:** C++20 or newer (`CMAKE_CXX_STANDARD 20`, no extensions).
+- **JavaScript:** only the GNOME Shell extension, as GJS ES modules. It
+  draws and makes D-Bus calls; the ink and every decision stay in
+  `inktex-pad --shell`. `shell-version` in its `metadata.json` lists only
+  versions the `gnome_shell` test has run on.
 - **Dependencies:** prefer crates Debian already packages, with version
   floors no higher than Debian's (see `doc/design/packaging.md`). Anything
   heavy or vendor-specific goes behind an off-by-default feature.

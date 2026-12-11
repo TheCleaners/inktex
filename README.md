@@ -19,10 +19,10 @@ Ink never leaves the machine.
 Early development; there is no release yet. TeX mode works as an IBus
 engine and as a fcitx5 addon. The recognizer turns ink into LaTeX from the
 command line and over D-Bus, on the CPU. The drawing pad (`inktex-pad`)
-works with fcitx5 and with IBus; on KDE Plasma and wlroots compositors it
-never takes the keyboard from the application. On GNOME it is an ordinary
-window for now, and the formula is inserted once the text field has the
-keyboard back; a GNOME Shell pad is next (see the
+works with fcitx5 and with IBus, and never takes the keyboard from the
+application: on GNOME a Shell extension draws it, on KDE Plasma and
+wlroots compositors it is a layer surface. Tested headless under GNOME
+Shell, KWin and sway (see the
 [milestones](doc/design/README.md#milestones)).
 
 ## Building
@@ -60,7 +60,10 @@ prefix as fcitx5, usually `/usr`), restart fcitx5, and add InkTeX in
 To try the drawing pad with InkTeX active in fcitx5 or IBus,
 and a model fetched as below, run `inktex-pad` (or `cargo run -p inktex-pad`)
 from a text field, draw, and click a candidate. Bind it to a shortcut to
-open it from anywhere.
+open it from anywhere. On GNOME, install InkTeX (GNOME lists only
+installed IBus engines), add InkTeX under Settings, Keyboard, Input
+Sources, enable the extension with
+`gnome-extensions enable inktex@thecleaners.github.io`, and log in again.
 
 To try recognition, fetch the TexTeller model (about 1.3 GB, Apache-2.0)
 and recognize the sample ink:

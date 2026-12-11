@@ -1,0 +1,7 @@
+{
+  "uuid": "inktex@thecleaners.github.io",
+  "name": "InkTeX",
+  "description": "Drawing pad for the InkTeX input method: draw math, get LaTeX. The pad is part of the shell, so the application keeps the keyboard while you draw. Needs InkTeX installed (inktex-pad, the recognizer and the IBus engine).",
+  "shell-version": ["51"],
+  "url": "https://github.com/TheCleaners/inktex"
+}

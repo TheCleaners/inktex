@@ -22,7 +22,8 @@
                     ▼
               drawing pad  ──── org.inktex.Recognizer1 ───▶  inktex-recognizer
    (inktex-pad: GTK4, layer-shell;              (separate service;
-    later a GNOME Shell extension;               pluggable backends)
+    on GNOME a Shell extension that draws,       pluggable backends)
+    with inktex-pad --shell holding the ink;
     links inktex-core for the ink session)
 ```
 
@@ -100,6 +101,14 @@
 - **inktex-pad** is a GTK4 program (`crates/inktex-pad`). It is a layer
   surface that never takes the keyboard where the compositor has
   wlr-layer-shell, and an ordinary window elsewhere.
+- **On GNOME** the InkTeX Shell extension (`frontends/gnome-shell/`) draws
+  the pad as shell chrome. It only draws: `inktex-pad --shell`, started by
+  D-Bus activation, holds the ink session behind `org.inktex.Ink1`, runs
+  recognition and commits, with the same code as the window. The strokes
+  the extension draws come back from it in `Changed`, so the session stays
+  the only copy. `inktex-pad` asks the extension to show the pad
+  (`org.inktex.Shell1.Show`) and opens a window only when the extension
+  is not running, so one shortcut opens the pad on every desktop.
 - The pad holds the ink session from the core, which is the only copy of
   the strokes. It asks the recognizer for candidates itself and shows them.
 - It never commits text itself: only the input method frontend holds the
@@ -107,9 +116,7 @@
   (`org.inktex.Frontend1.Commit`). With no frontend on the bus it copies the
   candidate to the clipboard and says so.
 - Keeping the ink in the pad keeps the frontends thin: a frontend only
-  commits text, and needs no stroke handling or recognizer client. The
-  GNOME Shell extension pad cannot link the core, so it will reach the same
-  session through a small service instead.
+  commits text, and needs no stroke handling or recognizer client.
 
 ## Ink-mode data flow
 
@@ -162,6 +169,27 @@ org.inktex.Frontend1            (bus name org.inktex.Frontend, object
   sketch, for later:
   signal TargetChanged(b has_target)
   OpenPad()                     the frontend's hotkey or menu opens the pad
+
+org.inktex.Ink1                 (bus name org.inktex.Ink, object
+                                 /org/inktex/Ink1; inktex-pad --shell, for
+                                 the GNOME Shell extension)
+  AddStroke(a(dddd) points)     a finished stroke: (x, y, t_ms, pressure)
+  Undo()
+  Clear()
+  Choose(u index) -> (s text, b committed)
+      takes candidate index and commits it through org.inktex.Frontend1;
+      committed is false when no frontend took it (the extension then
+      copies text to the clipboard)
+  GetState() -> (s status, s message, as candidates, aa(dd) strokes)
+  Close()                       the pad closed: the ink goes, the service exits
+  signal Changed(s status, s message, as candidates, aa(dd) strokes)
+      status is empty, recognizing, ready or failed (message says why)
+
+org.inktex.Shell1               (bus name org.inktex.Shell, object
+                                 /org/inktex/Shell1; the GNOME Shell
+                                 extension)
+  Show()
+  Hide()
 ```
 
 ## Shared conventions
