@@ -223,14 +223,20 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
             Err(e) => invalid(conn, &header, e).await,
         },
         // Pick: Choose, and whether the pad closes now.
-        "Choose" | "Pick" => match body.deserialize::<u32>() {
+        "Choose" | "Pick" | "PickCorrected" => match if member == "PickCorrected" {
+            body.deserialize::<(u32, String)>()
+                .map(|(i, t)| (i, Some(t)))
+        } else {
+            body.deserialize::<u32>().map(|i| (i, None))
+        } {
             // The commit takes a round trip to the frontend: answer when
             // it is done, without holding up other calls.
-            Ok(index) => {
+            Ok((index, corrected)) => {
                 let (conn, ink, msg) = (conn.clone(), ink.clone(), msg.clone());
-                let pick = member == "Pick";
+                let pick = member != "Choose";
                 glib::MainContext::default().spawn_local(async move {
-                    let (text, sent) = match ink::choose(&ink, index as usize).await {
+                    let chosen = ink::choose(&ink, index as usize, corrected.as_deref()).await;
+                    let (text, sent) = match chosen {
                         Some((text, sent)) => (text, sent.is_ok()),
                         None => (String::new(), false),
                     };

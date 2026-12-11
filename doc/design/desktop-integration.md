@@ -124,6 +124,15 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   least four times, each time by a third of its length, and covers
   strokes most of whose points lie in its area. Over nothing it is ink.
   On the MathWriting test set no written stroke counts as erasing ink.
+- **Correcting a candidate:** a candidate pressed with a side button (or
+  held, on the window pad), or the pencil button, opens its LaTeX in a
+  field. Only while that is open does the pad take the keyboard: the
+  layer surface's keyboard mode becomes exclusive, and the extension
+  makes the pad modal. Enter gives the keyboard back, then inserts. The
+  window pad's field does not use the input method (`im-module` is GTK's
+  simple one), or the input method would insert there. The correction
+  is the recording's label, which keeps recordings of misread formulas
+  usable for measuring.
 - **After an insert:** the pad closes unless pinned open; opened with
   `inktex-pad --once` it closes whatever the pin. The rule is the core's
   (`closes_after_insert`); the pin is remembered with the placement. Both

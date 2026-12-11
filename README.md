@@ -67,7 +67,8 @@ pad closes. Its pin button keeps it open for several formulas, and
 `inktex-pad --once` opens it for one whatever the pin. Bind it to a
 shortcut to open it from anywhere. While the pad has ink, Ctrl+Z (a
 setting) undoes the last stroke. Scribble over ink, or draw with the pen's
-side button or eraser end, to erase it. Drag the grip along its top to move it
+side button or eraser end, to erase it. Right-click a candidate (or use
+the pen's side button) to correct its LaTeX before it goes in. Drag the grip along its top to move it
 and its bottom right corner to resize it; it remembers where you left it. To collect your handwriting as test data, turn on
 "Save formulas for testing" in InkTeX Settings (`inktex-settings`): the
 pad saves each formula you pick in `~/.local/share/inktex/recorded/` (see

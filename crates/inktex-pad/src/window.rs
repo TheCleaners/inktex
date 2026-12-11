@@ -36,6 +36,12 @@ struct Pad {
     window: gtk::ApplicationWindow,
     canvas: gtk::DrawingArea,
     candidates: gtk::Box,
+    /// Where the candidates are, or the field correcting one of them.
+    row: gtk::Stack,
+    editor: gtk::Entry,
+    /// The candidate being corrected: its index and its LaTeX.
+    editing: Option<(usize, String)>,
+    correct: gtk::Button,
     status: gtk::Label,
     layer_shell: bool,
     /// Where the layer surface is, once mapped.
@@ -94,6 +100,23 @@ pub fn build(app: &gtk::Application) {
         .build();
     let candidates = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let status = gtk::Label::builder().xalign(0.0).hexpand(true).build();
+    let editor = gtk::Entry::builder()
+        .name("editor")
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .build();
+    // The field types without the input method (whatever GTK_IM_MODULE
+    // says): were it an input context, the input method would put the
+    // formula there, not in the application.
+    if let Some(text) = editor.delegate().and_downcast::<gtk::Text>() {
+        text.set_im_module(Some("gtk-im-context-simple"));
+    }
+    let row = gtk::Stack::new();
+    row.add_named(&candidates, Some("candidates"));
+    row.add_named(&editor, Some("editor"));
+    let correct = tool_button("document-edit-symbolic", "Correct the best candidate");
+    correct.set_widget_name("correct");
+    correct.set_sensitive(false);
     let undo = tool_button("edit-undo-symbolic", "Undo");
     let clear = tool_button("edit-clear-all-symbolic", "Clear");
     let pin = gtk::ToggleButton::builder()
@@ -108,6 +131,7 @@ pub fn build(app: &gtk::Application) {
     let close = tool_button("window-close-symbolic", "Close");
     let tools = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     tools.append(&status);
+    tools.append(&correct);
     tools.append(&undo);
     tools.append(&clear);
     tools.append(&pin);
@@ -122,7 +146,7 @@ pub fn build(app: &gtk::Application) {
         content.append(&grip);
     }
     for (w, margin) in [
-        (candidates.upcast_ref::<gtk::Widget>(), 6),
+        (row.upcast_ref::<gtk::Widget>(), 6),
         (tools.upcast_ref(), 6),
     ] {
         w.set_margin_start(margin);
@@ -137,7 +161,7 @@ pub fn build(app: &gtk::Application) {
         .margin_end(6)
         .build();
     content.append(&frame);
-    content.append(&candidates);
+    content.append(&row);
     content.append(&tools);
     window.set_child(Some(&content));
 
@@ -150,6 +174,10 @@ pub fn build(app: &gtk::Application) {
         window: window.clone(),
         canvas: canvas.clone(),
         candidates,
+        row,
+        editor: editor.clone(),
+        editing: None,
+        correct: correct.clone(),
         status,
         layer_shell,
         placement: None,
@@ -224,6 +252,32 @@ pub fn build(app: &gtk::Application) {
     {
         let ink = ink.clone();
         undo.connect_clicked(move |_| ink::undo(&ink));
+    }
+    {
+        let pad = pad.clone();
+        correct.connect_clicked(move |_| start_correcting(&pad, 0));
+    }
+    {
+        let pad = pad.clone();
+        editor.connect_activate(move |e| {
+            let text = e.text().to_string();
+            if let Some((index, _)) = stop_correcting(&pad) {
+                choose(&pad, index, Some(text));
+            }
+        });
+    }
+    {
+        let keys = gtk::EventControllerKey::new();
+        let pad = pad.clone();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                stop_correcting(&pad);
+                refresh(&pad);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        editor.add_controller(keys);
     }
     {
         let ink = ink.clone();
@@ -490,9 +544,23 @@ fn refresh(pad: &Shared) {
         Status::Ready => "Click a candidate to insert it".to_owned(),
         Status::Failed(e) => format!("Not recognized: {e}"),
     };
+    // New candidates under the one being corrected: the correction is of
+    // something no longer there.
+    let stale = {
+        let p = pad.borrow();
+        p.editing
+            .as_ref()
+            .is_some_and(|(i, latex)| candidates.get(*i) != Some(latex))
+    };
+    if stale {
+        stop_correcting(pad);
+    }
     let row = {
         let p = pad.borrow();
-        p.status.set_text(&text);
+        if p.editing.is_none() {
+            p.status.set_text(&text);
+        }
+        p.correct.set_sensitive(!candidates.is_empty());
         p.candidates.clone()
     };
     while let Some(child) = row.first_child() {
@@ -510,8 +578,32 @@ fn refresh(pad: &Shared) {
             .can_focus(false)
             .name(format!("candidate{i}"))
             .build();
-        let pad = pad.clone();
-        button.connect_clicked(move |_| choose(&pad, i));
+        {
+            let pad = pad.clone();
+            button.connect_clicked(move |_| choose(&pad, i, None));
+        }
+        // A side button (a pen's, or the right mouse button) or a long
+        // press corrects the candidate instead.
+        let side = gtk::GestureClick::builder().button(0).build();
+        {
+            let pad = pad.clone();
+            side.connect_pressed(move |g, _, _, _| {
+                if matches!(g.current_button(), 2 | 3) {
+                    g.set_state(gtk::EventSequenceState::Claimed);
+                    start_correcting(&pad, i);
+                }
+            });
+        }
+        button.add_controller(side);
+        let long = gtk::GestureLongPress::new();
+        {
+            let pad = pad.clone();
+            long.connect_pressed(move |g, _, _| {
+                g.set_state(gtk::EventSequenceState::Claimed);
+                start_correcting(&pad, i);
+            });
+        }
+        button.add_controller(long);
         row.append(&button);
     }
     // An invisible two-line candidate keeps the row's height whatever it
@@ -531,13 +623,50 @@ fn refresh(pad: &Shared) {
     glib::timeout_add_local_once(Duration::from_millis(50), move || report_geometry(&pad));
 }
 
-/// Commits candidate `index` through the frontend, or copies it to the
-/// clipboard when no frontend is there to take it.
-fn choose(pad: &Shared, index: usize) {
+/// Opens candidate `index` for correction: its LaTeX in a field that has
+/// the keyboard until Enter inserts it or Escape gives up.
+fn start_correcting(pad: &Shared, index: usize) {
+    let p = &mut *pad.borrow_mut();
+    let Some(latex) = p.ink.borrow().session.candidates().into_iter().nth(index) else {
+        return;
+    };
+    debug!("correcting {index} {latex:?}");
+    p.editor.set_text(&latex);
+    p.editing = Some((index, latex));
+    p.row.set_visible_child_name("editor");
+    p.status
+        .set_text("Correct the LaTeX, then press Enter (Escape cancels)");
+    if p.layer_shell {
+        // Only while correcting does the pad take the keyboard.
+        p.window.set_keyboard_mode(KeyboardMode::Exclusive);
+    } else {
+        p.window.present();
+    }
+    p.editor.grab_focus();
+    p.editor.set_position(-1);
+}
+
+/// Closes the field, giving the keyboard back to the application; returns
+/// what was being corrected.
+fn stop_correcting(pad: &Shared) -> Option<(usize, String)> {
+    let p = &mut *pad.borrow_mut();
+    let editing = p.editing.take()?;
+    p.row.set_visible_child_name("candidates");
+    if p.layer_shell {
+        p.window.set_keyboard_mode(KeyboardMode::None);
+    }
+    debug!("correcting done");
+    Some(editing)
+}
+
+/// Commits candidate `index`, or the user's correction of it, through the
+/// frontend, or copies it to the clipboard when no frontend is there to
+/// take it.
+fn choose(pad: &Shared, index: usize, corrected: Option<String>) {
     let pad = pad.clone();
     glib::MainContext::default().spawn_local(async move {
         let ink = pad.borrow().ink.clone();
-        match ink::choose(&ink, index).await {
+        match ink::choose(&ink, index, corrected.as_deref()).await {
             Some((text, Err(_))) => {
                 let p = pad.borrow();
                 p.window.clipboard().set_text(&text);

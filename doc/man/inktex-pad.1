@@ -76,6 +76,14 @@ the pad closes after one formula even when pinned.
 When no text field has the keyboard, the input method inserts it as soon
 as the last one used gets the keyboard back.
 .PP
+When no candidate is right, correct one before it goes in: press a
+candidate with the pen's side button or the right mouse button, or hold
+it down (on the window pad), or press the pencil button for the first
+candidate.
+Its LaTeX opens in a field that has the keyboard; edit it and press
+Enter to insert it, or Escape to give up.
+The application gets the keyboard back either way.
+.PP
 On GNOME the pad shows over full\-screen windows too.
 .PP
 On GNOME, when InkTeX is not the active input source, the pad inserts the
@@ -93,17 +101,20 @@ While
 is on in
 .BR inktex\-settings (1)
 .RB ( record " in the " [pad]
-section of the settings file), every candidate you pick is saved in
+section of the settings file), every formula you insert is saved in
 .I $XDG_DATA_HOME/inktex/recorded/
 with the strokes it was recognized from, as an ink file
 .RI ( time .json,
 the format
 .BR inktex\-recognizer (1)
-reads), labelled with the candidate.
+reads), labelled with what was inserted.
+For a corrected candidate the label is your correction, and the candidate
+is kept as
+.IR recognized .
 Nothing is recorded otherwise.
-The label is what you picked, which may not be what you wrote: check
-recordings before using them to measure recognition, for example with
-.BR "inktex\-recognizer recognize" .
+A candidate picked as it was may still not be what you wrote: correct
+it rather than fix the text in the application, so that the recording is
+right.
 .SS Moving and resizing
 Drag the grip along the top of the pad to move it, and the corner at its
 bottom right to resize the canvas.

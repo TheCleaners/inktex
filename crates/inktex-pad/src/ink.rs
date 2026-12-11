@@ -152,12 +152,28 @@ fn pump(ink: &SharedInk) {
     });
 }
 
-/// Takes candidate `index` and commits it through the frontend. Returns
-/// the text, and why the frontend did not take it, if it did not.
-pub async fn choose(ink: &SharedInk, index: usize) -> Option<(String, Result<(), String>)> {
+/// Takes candidate `index`, or the user's correction of it, and commits it
+/// through the frontend. Returns the text, and why the frontend did not
+/// take it, if it did not.
+pub async fn choose(
+    ink: &SharedInk,
+    index: usize,
+    corrected: Option<&str>,
+) -> Option<(String, Result<(), String>)> {
     let strokes = crate::record::strokes(ink.borrow().session.document());
-    let text = ink.borrow_mut().session.take(index)?;
-    crate::record::save(&text, strokes);
+    let text = match corrected {
+        None => {
+            let text = ink.borrow_mut().session.take(index)?;
+            crate::record::save(&text, None, strokes);
+            text
+        }
+        Some(corrected) => {
+            let (candidate, text) = ink.borrow_mut().session.take_corrected(index, corrected)?;
+            debug!("corrected {candidate:?} to {text:?}");
+            crate::record::save(&text, Some(&candidate), strokes);
+            text
+        }
+    };
     changed(ink);
     let sent = match connection(ink).await {
         Ok(conn) => dbus::commit(&conn, &text).await,

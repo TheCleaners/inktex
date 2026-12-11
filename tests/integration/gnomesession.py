@@ -354,5 +354,11 @@ class Session:
         self.keys.button(True)
         self.keys.button(False)
 
+    def right_click(self, name):
+        bx, by, bw, bh = self.geometry(name)
+        self.keys.move(bx + bw // 2, by + bh // 2)
+        self.keys.right_button(True)
+        self.keys.right_button(False)
+
     def close(self):
         self.keys.close()

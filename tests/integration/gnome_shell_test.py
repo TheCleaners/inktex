@@ -33,6 +33,7 @@ import time
 
 import gnomesession
 import inktest
+import uskeys
 from gtkprobe import PROBE, Lines
 
 
@@ -297,6 +298,32 @@ def main():
                 count("ink", "inktex-pad: undo") > undos)
     shown = count("shell", "inktex-shell: status")
     inktest.wait_for(lambda: count("shell", "inktex-shell: status") > shown, what="new state")
+
+    # A candidate can be corrected before it goes in: the right button (as
+    # a pen's side button) opens its LaTeX in a field that has the
+    # keyboard; Enter inserts the correction, also what is recorded.
+    ready = count("shell", "inktex-shell: status ready")
+    session.draw_stroke()
+    session.candidates_ready(ready + 1)
+    probe.settle()
+    before = last_text()
+    session.right_click("candidate0")
+    inktest.wait_for(lambda: log_has("shell", "inktex-shell: correcting 0 "),
+                     what="the correction field")
+    keys.ctrl("a")
+    keys.type("3+22i")
+    keys.key_code(uskeys.NAMED_KEYS["Return"])
+    probe.until(text_is(before + "3+22i"), "the correction inserted")
+    checks.eq("a corrected candidate goes in as corrected", last_text(), before + "3+22i")
+    inktest.wait_for(lambda: any(json.load(open(os.path.join(recorded, n))).get("recognized")
+                                 for n in os.listdir(recorded)),
+                     what="the corrected recording")
+    checks.true("the correction is recorded as the label",
+                any(json.load(open(os.path.join(recorded, n))).get("label") == "3+22i"
+                    for n in os.listdir(recorded)))
+    keys.type("w")
+    probe.until(text_is(before + "3+22iw"), "typing after the correction")
+    checks.eq("the application has the keyboard again", last_text(), before + "3+22iw")
 
     if os.path.exists(gnomesession.PREFS_HOST):
         started = os.path.join(work, "settings-started")

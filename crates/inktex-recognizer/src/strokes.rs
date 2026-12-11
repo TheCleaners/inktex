@@ -6,7 +6,9 @@
 //!   "strokes": [ [[x, y, t_ms, pressure], …], … ] }
 //! ```
 //!
-//! `label` (optional) is the expected LaTeX. Pressure is −1 when unknown.
+//! `label` (optional) is the expected LaTeX. `recognized` (optional) is
+//! what the recognizer read when the label corrects it (a recording the
+//! user corrected before inserting). Pressure is −1 when unknown.
 
 use inktex_core::ink::{Point, STROKE_FORMAT_VERSION, Stroke, StrokeId};
 use serde::{Deserialize, Serialize};
@@ -23,6 +25,10 @@ pub struct InkFile {
     pub format: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// What the recognizer read, when the label is the user's correction
+    /// of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recognized: Option<String>,
     pub strokes: Vec<Vec<[f64; 4]>>,
 }
 
@@ -97,6 +103,9 @@ mod tests {
             InkFile::parse(r#"{"format":1,"label":"x","strokes":[[[0,0,0,-1],[1,1,8,0.5]],[]]}"#)
                 .unwrap();
         assert_eq!(f.label.as_deref(), Some("x"));
+        let corrected =
+            InkFile::parse(r#"{"format":1,"label":"x","recognized":"y","strokes":[]}"#).unwrap();
+        assert_eq!(corrected.recognized.as_deref(), Some("y"));
         let s = f.to_strokes().unwrap();
         assert_eq!(s.len(), 1);
         assert_eq!(s[0].points[1].pressure, 0.5);

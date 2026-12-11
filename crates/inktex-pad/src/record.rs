@@ -1,9 +1,11 @@
 //! Recording formulas as ink files, for fixtures and the evaluation set.
 //!
 //! Recording is on while the settings say `[pad] record = true`: each
-//! chosen candidate is saved in `$XDG_DATA_HOME/inktex/recorded/` with the
-//! strokes it was recognized from, the candidate as the label, in the ink file format the recognizer
-//! reads (`inktex-recognizer recognize FILE` checks it).
+//! inserted formula is saved in `$XDG_DATA_HOME/inktex/recorded/` with the
+//! strokes it was recognized from, in the ink file format the recognizer
+//! reads (`inktex-recognizer recognize FILE` checks it). The label is what
+//! was inserted: the candidate picked, or the user's correction of it,
+//! with the candidate kept as `recognized`.
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,6 +18,8 @@ use serde::Serialize;
 struct InkFile<'a> {
     format: u32,
     label: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recognized: Option<&'a str>,
     strokes: Vec<Vec<[f64; 4]>>,
 }
 
@@ -51,12 +55,14 @@ fn directory() -> Option<PathBuf> {
     }
 }
 
-/// Saves `strokes` labelled `label`, when recording is on.
-pub fn save(label: &str, strokes: Vec<Vec<[f64; 4]>>) {
+/// Saves `strokes` labelled `label`, when recording is on; `recognized`
+/// is the candidate when `label` corrects it.
+pub fn save(label: &str, recognized: Option<&str>, strokes: Vec<Vec<[f64; 4]>>) {
     let Some(dir) = directory() else { return };
     let file = InkFile {
         format: STROKE_FORMAT_VERSION,
         label,
+        recognized: recognized.filter(|r| *r != label),
         strokes,
     };
     let json = match serde_json::to_string(&file) {
@@ -108,11 +114,20 @@ mod tests {
         let file = InkFile {
             format: STROKE_FORMAT_VERSION,
             label: "x^{2}",
+            recognized: None,
             strokes: vec![vec![[1.0, 2.0, 0.0, -1.0], [3.0, 4.0, 8.0, 0.5]]],
         };
         assert_eq!(
             serde_json::to_string(&file).unwrap(),
             r#"{"format":1,"label":"x^{2}","strokes":[[[1.0,2.0,0.0,-1.0],[3.0,4.0,8.0,0.5]]]}"#
+        );
+        let corrected = InkFile {
+            recognized: Some("x^{z}"),
+            ..file
+        };
+        assert_eq!(
+            serde_json::to_string(&corrected).unwrap(),
+            r#"{"format":1,"label":"x^{2}","recognized":"x^{z}","strokes":[[[1.0,2.0,0.0,-1.0],[3.0,4.0,8.0,0.5]]]}"#
         );
     }
 }

@@ -273,3 +273,24 @@ fn the_undo_key_stays_after_erasing_but_not_after_an_insert() {
     s.clear();
     assert!(s.wants_undo_key(), "Clear is an erasure too");
 }
+
+#[test]
+fn a_corrected_candidate_is_taken_with_the_correction() {
+    let mut s = InkSession::new();
+    s.add_ink(line(10.0), true);
+    let req = s.next_request().unwrap();
+    s.finish(req.region, Ok(answer(&req)));
+    let candidate = s.candidates()[0].clone();
+    assert_eq!(
+        s.take_corrected(0, "   "),
+        None,
+        "an empty correction takes nothing"
+    );
+    assert_eq!(s.take_corrected(1, "x"), None, "no such candidate");
+    assert!(!s.document().is_empty());
+    assert_eq!(
+        s.take_corrected(0, " 3+22i\n"),
+        Some((candidate, "3+22i".to_owned()))
+    );
+    assert!(s.document().is_empty());
+}

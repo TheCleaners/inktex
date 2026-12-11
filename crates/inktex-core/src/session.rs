@@ -273,6 +273,19 @@ impl InkSession {
         }
     }
 
+    /// Takes candidate `index` as corrected by the user: returns the
+    /// candidate and the text to commit (trimmed), and clears the canvas as
+    /// `take` does. `None`, changing nothing, when there is no such
+    /// candidate or the correction is empty.
+    pub fn take_corrected(&mut self, index: usize, text: &str) -> Option<(String, String)> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let candidate = self.take(index)?;
+        Some((candidate, text.to_owned()))
+    }
+
     /// Takes candidate `index` to commit, and clears the canvas for the
     /// next formula (undoable).
     pub fn take(&mut self, index: usize) -> Option<String> {

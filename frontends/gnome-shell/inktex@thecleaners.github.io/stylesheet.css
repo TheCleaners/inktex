@@ -49,3 +49,8 @@
 .inktex-pin:checked {
   background-color: rgba(53, 132, 228, 0.35);
 }
+
+.inktex-editor {
+    font-family: monospace;
+    min-height: 2.4em;
+}

@@ -227,6 +227,10 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
   Pick(u index) -> (s text, b committed, b closes)
       Choose, and whether the pad closes after the insert (opened for one
       formula, or not pinned; inktex-core's closes_after_insert)
+  PickCorrected(u index, s text) -> (s text, b committed, b closes)
+      Pick, inserting the user's correction of the candidate instead (the
+      field the extension shows); recorded with the correction as label
+      and the candidate as recognized. Nothing happens for an empty text
   Once()                        the pad was opened for one formula
                                 (inktex-pad --once)
   GetUndoKey() -> (s shortcut)

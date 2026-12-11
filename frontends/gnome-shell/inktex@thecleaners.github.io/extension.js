@@ -111,6 +111,20 @@ function callInk(method, params = null, replyType = null) {
     });
 }
 
+/** Waits up to `ms` for a text field to have the keyboard. */
+function textFieldFocused(ms) {
+    return new Promise(resolve => {
+        const until = GLib.get_monotonic_time() + ms * 1000;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 20, () => {
+            if (Main.inputMethod.currentFocus || GLib.get_monotonic_time() > until) {
+                resolve();
+                return GLib.SOURCE_REMOVE;
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+    });
+}
+
 /** A candidate as it reads, its LaTeX underneath when that differs. */
 function candidateLabel(shown, latex) {
     const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
@@ -184,8 +198,29 @@ class Pad {
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
+        // A candidate's LaTeX, being corrected: in place of the candidates.
+        this._editor = new St.Entry({
+            name: 'editor',
+            style_class: 'inktex-editor',
+            x_expand: true,
+            can_focus: true,
+            visible: false,
+        });
+        this._editor.clutter_text.connect('activate', () => this._finishCorrecting(true));
+        this._editor.clutter_text.connect('key-press-event', (_a, event) => {
+            if (event.get_key_symbol() !== Clutter.KEY_Escape)
+                return Clutter.EVENT_PROPAGATE;
+            this._finishCorrecting(false);
+            return Clutter.EVENT_STOP;
+        });
+        this._editing = null;
+        this._grab = null;
         const tools = new St.BoxLayout({style_class: 'inktex-row'});
         tools.add_child(this._status);
+        this._correct = this._tool('document-edit-symbolic', () => this._startCorrecting(0));
+        this._correct.name = 'correct';
+        this._correct.reactive = false;
+        tools.add_child(this._correct);
         tools.add_child(this._tool('edit-undo-symbolic', () => callInk('Undo').catch(e => this._failed(e))));
         tools.add_child(this._tool('edit-clear-all-symbolic', () => callInk('Clear').catch(e => this._failed(e))));
         this._pin = new St.Button({
@@ -206,6 +241,7 @@ class Pad {
         this.actor.add_child(this._grip);
         this.actor.add_child(this._canvas);
         this.actor.add_child(this._candidates);
+        this.actor.add_child(this._editor);
         this.actor.add_child(tools);
         // Above the windows; chrome takes the pointer where it is.
         Main.layoutManager.addTopChrome(this.actor);
@@ -309,6 +345,7 @@ class Pad {
         if (!this.actor.visible)
             return;
         this._endDrag();
+        this._finishCorrecting(false);
         this._fade = null;
         this.actor.remove_all_transitions();
         this.actor.hide();
@@ -459,8 +496,10 @@ class Pad {
     _update([status, message, candidates, strokes]) {
         this._strokes = strokes;
         this._canvas.queue_repaint();
-        this._status.text = status === 'failed'
-            ? `Not recognized: ${message}` : STATUS_TEXT[status] ?? status;
+        if (!this._editing) {
+            this._status.text = status === 'failed'
+                ? `Not recognized: ${message}` : STATUS_TEXT[status] ?? status;
+        }
         // Candidates are shown once their previews are known: a button
         // whose label changed under the pointer would lose the click.
         this._shown = (this._shown ?? 0) + 1;
@@ -481,15 +520,29 @@ class Pad {
         }
         if (shown !== this._shown)
             return; // newer candidates came meanwhile
+        // New candidates under the one being corrected: the correction is
+        // of something no longer there.
+        if (this._editing && candidates[this._editing.index] !== this._editing.latex)
+            this._finishCorrecting(false);
+        this._candidateList = candidates;
+        this._correct.reactive = candidates.length > 0;
         this._candidates.destroy_all_children();
         candidates.forEach((latex, i) => {
             const button = new St.Button({
                 style_class: 'button',
                 name: `candidate${i}`,
                 can_focus: false,
+                // A side button (a pen's, or the right mouse button)
+                // corrects the candidate instead of inserting it.
+                button_mask: St.ButtonMask.ONE | St.ButtonMask.TWO | St.ButtonMask.THREE,
                 child: candidateLabel(previews[i] ?? latex, latex),
             });
-            button.connect('clicked', () => this._choose(i));
+            button.connect('clicked', (_b, clicked) => {
+                if (clicked === Clutter.BUTTON_PRIMARY)
+                    this._choose(i);
+                else
+                    this._startCorrecting(i);
+            });
             this._candidates.add_child(button);
         });
         // An invisible two-line candidate keeps the row's height whatever
@@ -506,9 +559,51 @@ class Pad {
         this._reportSoon();
     }
 
-    async _choose(index) {
+    /**
+     * Opens candidate `index` for correction: its LaTeX in a field that has
+     * the keyboard (the pad is modal) until Enter inserts it or Escape
+     * gives up.
+     */
+    _startCorrecting(index) {
+        const latex = this._candidateList?.[index];
+        if (latex === undefined)
+            return;
+        this._editing = {index, latex};
+        this._editor.text = latex;
+        this._candidates.hide();
+        this._editor.show();
+        this._status.text = 'Correct the LaTeX, then press Enter (Escape cancels)';
+        this._grab ??= Main.pushModal(this.actor);
+        this._editor.clutter_text.grab_key_focus();
+        debug(`correcting ${index} ${JSON.stringify(latex)}`);
+    }
+
+    /** Closes the field, giving the keyboard back; Enter inserts. */
+    _finishCorrecting(accept) {
+        const editing = this._editing;
+        if (!editing)
+            return;
+        const text = this._editor.text;
+        this._editing = null;
+        this._editor.hide();
+        this._candidates.show();
+        if (this._grab) {
+            Main.popModal(this._grab);
+            this._grab = null;
+        }
+        debug('correcting done');
+        if (accept)
+            this._choose(editing.index, text);
+        else
+            this._status.text = STATUS_TEXT.ready;
+    }
+
+    async _choose(index, corrected = null) {
         try {
-            const reply = await callInk('Pick', new GLib.Variant('(u)', [index]), '(sbb)');
+            const reply = corrected === null
+                ? await callInk('Pick', new GLib.Variant('(u)', [index]), '(sbb)')
+                : await callInk('PickCorrected',
+                    new GLib.Variant('(us)', [index, corrected]), '(sbb)');
             const [text, committed, closes] = reply.deepUnpack();
             if (!text)
                 return;
@@ -516,7 +611,11 @@ class Pad {
                 this._inserted(closes);
                 return;
             }
-            // Not taken by the engine: insert it through the shell.
+            // Not taken by the engine: insert it through the shell, once
+            // the text field has the keyboard back (after a correction it
+            // takes a moment).
+            if (corrected !== null)
+                await textFieldFocused(1000);
             if (Main.inputMethod.currentFocus) {
                 Main.inputMethod.commit(text);
                 debug(`inserted ${text} through the shell`);
