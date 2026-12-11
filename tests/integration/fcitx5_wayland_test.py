@@ -268,6 +268,9 @@ def main():
         keys.type("\\a")
         probe.until(text_is("\\a"), "a backslash typed with the plain layout")
         checks.eq("the plain layout types a backslash", last_text(), "\\a")
+        # A person reaches for the pad some time after the last key: commits
+        # microseconds after one can be lost (see open-questions.md).
+        time.sleep(0.2)
         bus.call_sync("org.inktex.Frontend", "/org/inktex/Frontend1", "org.inktex.Frontend1",
                       "Commit", GLib.Variant("(s)", ("1 ",)), None,
                       Gio.DBusCallFlags.NONE, 5000, None)
@@ -275,13 +278,18 @@ def main():
         checks.eq("the pad commits with InkTeX not among the input methods", last_text(), "\\a1 ")
         # InkTeX added to the input methods, as in the settings, and
         # selected: fcitx5's second input method is its "active" one.
-        def controller(method, args=None):
-            bus.call_sync("org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1",
-                          method, args, None, Gio.DBusCallFlags.NONE, 5000, None)
+        def controller(method, args=None, reply=None):
+            return bus.call_sync(
+                "org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1", method,
+                args, GLib.VariantType(reply) if reply else None,
+                Gio.DBusCallFlags.NONE, 5000, None)
         controller("SetInputMethodGroupInfo", GLib.Variant(
             "(ssa(ss))", ("Default", "us", [("keyboard-us", ""), ("inktex", "")])))
         controller("Activate")
-        time.sleep(0.3)
+        inktest.wait_for(
+            lambda: controller("CurrentInputMethod", reply="(s)").unpack()[0] == "inktex",
+            what="InkTeX selected")
+        time.sleep(0.2)
         p = "\\a1 "
         keys.type("\\alpha ")
         probe.until(text_is(p + "α "), "α in the entry")
@@ -338,6 +346,8 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     status = pad.until(lambda line: line.startswith("inktex-pad: status Ready"),
                        "candidates", timeout=30)
     checks.true("the drawn stroke is recognized", "\\\\stub{" in status)
+    previews = pad.until(lambda line: line.startswith("inktex-pad: previews "), "the previews")
+    checks.true("the candidates are shown with their previews", "\\\\stub{" in previews)
     # For looking at the pad: INKTEX_TEST_SCREENSHOT=out.png (sway; needs grim).
     shot = os.environ.get("INKTEX_TEST_SCREENSHOT")
     if shot and compositor == "sway":

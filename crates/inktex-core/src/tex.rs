@@ -580,7 +580,7 @@ impl TexMode {
 
 /// A single base character with a combining accent; `None` for anything
 /// else (Unicode has no wide accents over several characters).
-fn accent(group: &str, combining: &str) -> Option<String> {
+pub(crate) fn accent(group: &str, combining: &str) -> Option<String> {
     let mut chars = group.chars();
     match (chars.next(), chars.next()) {
         (Some(base), None) if !base.is_whitespace() => Some(format!("{base}{combining}")),
@@ -589,7 +589,7 @@ fn accent(group: &str, combining: &str) -> Option<String> {
 }
 
 /// Whether `s` is exactly one combining mark.
-fn is_combining(s: &str) -> bool {
+pub(crate) fn is_combining(s: &str) -> bool {
     let mut chars = s.chars();
     match (chars.next(), chars.next()) {
         (Some(c), None) => matches!(c as u32,

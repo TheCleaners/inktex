@@ -98,6 +98,9 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   - The extension API changes with GNOME releases, so the extension needs
     maintenance for each supported GNOME version.
   - Publishing on extensions.gnome.org requires review.
+- **Candidate previews:** the extension asks `inktex-pad --shell` for
+  each candidate's preview (`Ink1.Preview`) and shows it above the LaTeX,
+  as the window pad does; the rendering is the core's.
 - **Keep the extension small:** canvas, candidate strip, D-Bus calls and
   the shell insertion fallback only. No recognition logic lives in it, and it keeps no strokes of its
   own beyond the one being drawn.

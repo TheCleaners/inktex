@@ -305,6 +305,15 @@ def main():
                      timeout=30, what="candidates")
     checks.true("the drawn stroke is recognized",
                 "\\\\stub{" in log_lines("shell", "inktex-shell: status ready")[-1])
+    # Candidates show as they read: the extension asks the ink service.
+    inktest.wait_for(lambda: log_lines("shell", "inktex-shell: previews "),
+                     what="the candidates' previews")
+    from gi.repository import Gio, GLib
+    (shown,) = Gio.bus_get_sync(Gio.BusType.SESSION).call_sync(
+        "org.inktex.Ink", "/org/inktex/Ink1", "org.inktex.Ink1", "Preview",
+        GLib.Variant("(as)", (["\\frac{1}{2}", "x^{2}+1"],)), GLib.VariantType("(as)"),
+        Gio.DBusCallFlags.NONE, 5000, None).unpack()
+    checks.eq("the pad shows candidates as they read", shown, ["½", "x²+1"])
 
     # Clicking the candidate commits it through the IBus engine. Recording
     # is on (its directory exists): the formula is saved as an ink file.

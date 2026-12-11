@@ -33,6 +33,9 @@
   - the TeX→Unicode symbol table and the matcher that drives it (prefix
     search, superscripts and subscripts, combining accents)
   - the preedit and candidate state machine shared by all frontends
+  - candidate previews: a LaTeX candidate as one readable line of Unicode
+    (`½`, `x²+1`, `√(x+1)`), with anything that has no Unicode form left as
+    LaTeX; the pads show it, and commit the LaTeX
   - stroke data types and normalization, and rendering strokes to an image
     for recognition
   - the ink session (`session.rs`): the ink document, which region to send
@@ -182,6 +185,8 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
       inserts text through the shell's input method, or copies it to the
       clipboard)
   GetState() -> (s status, s message, as candidates, aa(dd) strokes)
+  Preview(as candidates) -> (as previews)
+      each candidate as the pad shows it (inktex-core's preview)
   Close()                       the pad closed: the ink goes, the service exits
                                 (called without asking for an answer)
   signal Changed(s status, s message, as candidates, aa(dd) strokes)

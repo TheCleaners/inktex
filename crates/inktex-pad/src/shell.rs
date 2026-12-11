@@ -169,6 +169,16 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
             reply(conn, &header, &()).await
         }
         "GetState" => reply(conn, &header, &ink::state(ink)).await,
+        "Preview" => match body.deserialize::<Vec<String>>() {
+            Ok(candidates) => {
+                let shown: Vec<String> = candidates
+                    .iter()
+                    .map(|latex| inktex_core::preview::preview(latex))
+                    .collect();
+                reply(conn, &header, &shown).await
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
         "Choose" => match body.deserialize::<u32>() {
             // The commit takes a round trip to the frontend: answer when
             // it is done, without holding up other calls.

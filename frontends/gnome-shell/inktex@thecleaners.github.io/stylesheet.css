@@ -21,3 +21,14 @@
 .inktex-pad .button {
   padding: 4px 10px;
 }
+
+.inktex-preview {
+  font-size: 1.4em;
+  text-align: center;
+}
+
+.inktex-latex {
+  font-size: 0.8em;
+  color: #aaaaaa;
+  text-align: center;
+}

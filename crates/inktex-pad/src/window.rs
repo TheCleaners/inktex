@@ -173,6 +173,26 @@ pub fn build(app: &gtk::Application) {
     debug!("ready layer-shell={layer_shell}");
 }
 
+/// A candidate as it reads, with its LaTeX underneath when that differs.
+fn candidate_label(latex: &str, shown: &str) -> gtk::Box {
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let big = gtk::Label::new(None);
+    big.set_markup(&format!(
+        "<span size=\"x-large\">{}</span>",
+        glib::markup_escape_text(shown)
+    ));
+    content.append(&big);
+    if shown != latex {
+        let small = gtk::Label::new(Some(latex));
+        small.add_css_class("dim-label");
+        small.add_css_class("caption");
+        small.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        small.set_max_width_chars(24);
+        content.append(&small);
+    }
+    content
+}
+
 fn tool_button(icon: &str, tooltip: &str) -> gtk::Button {
     gtk::Button::builder()
         .icon_name(icon)
@@ -241,9 +261,14 @@ fn refresh(pad: &Shared) {
     while let Some(child) = row.first_child() {
         row.remove(&child);
     }
-    for (i, latex) in candidates.iter().enumerate() {
+    let previews: Vec<String> = candidates
+        .iter()
+        .map(|latex| inktex_core::preview::preview(latex))
+        .collect();
+    for (i, (latex, shown)) in candidates.iter().zip(&previews).enumerate() {
         let button = gtk::Button::builder()
-            .label(latex)
+            .child(&candidate_label(latex, shown))
+            .tooltip_text(latex)
             .focus_on_click(false)
             .can_focus(false)
             .name(format!("candidate{i}"))
@@ -252,7 +277,18 @@ fn refresh(pad: &Shared) {
         button.connect_clicked(move |_| choose(&pad, i));
         row.append(&button);
     }
+    // An invisible two-line candidate keeps the row's height whatever it
+    // holds, so the pad never changes size and the canvas stays put.
+    let placeholder = gtk::Button::builder()
+        .child(&candidate_label("\\frac{1}{2}", "½"))
+        .opacity(0.0)
+        .can_target(false)
+        .can_focus(false)
+        .name("placeholder")
+        .build();
+    row.append(&placeholder);
     debug!("status {status:?} candidates {candidates:?}");
+    debug!("previews {previews:?}");
     let pad = pad.clone();
     // Geometry is known once GTK has laid the new buttons out.
     glib::timeout_add_local_once(Duration::from_millis(50), move || report_geometry(&pad));

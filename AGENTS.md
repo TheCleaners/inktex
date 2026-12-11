@@ -14,6 +14,7 @@ crates/inktex-core/     platform-independent core (Rust; sync, no I/O)
   src/symbols.rs        TeX command → Unicode table (data/symbols.tsv)
   src/tex.rs            TeX mode state machine
   src/ink.rs            ink document model, layout and assembly stages
+  src/preview.rs        LaTeX candidate → readable Unicode line (the pads show it)
   src/render.rs         ink → grayscale image (what every backend sees)
   src/keysym.rs         X keysyms → core keys (IBus and fcitx5 both use them)
   src/session.rs        ink session: recognition requests, stale results, candidates

@@ -70,6 +70,15 @@ function callInk(method, params = null, replyType = null) {
     });
 }
 
+/** A candidate as it reads, its LaTeX underneath when that differs. */
+function candidateLabel(shown, latex) {
+    const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
+    box.add_child(new St.Label({style_class: 'inktex-preview', text: shown}));
+    if (shown !== latex)
+        box.add_child(new St.Label({style_class: 'inktex-latex', text: latex}));
+    return box;
+}
+
 class Pad {
     constructor() {
         this._strokes = [];
@@ -195,17 +204,47 @@ class Pad {
         this._canvas.queue_repaint();
         this._status.text = status === 'failed'
             ? `Not recognized: ${message}` : STATUS_TEXT[status] ?? status;
+        // Candidates are shown once their previews are known: a button
+        // whose label changed under the pointer would lose the click.
+        this._shown = (this._shown ?? 0) + 1;
+        this._showCandidates(status, candidates, this._shown);
+    }
+
+    async _showCandidates(status, candidates, shown) {
+        let previews = candidates;
+        if (candidates.length > 0) {
+            try {
+                const reply = await callInk('Preview',
+                    new GLib.Variant('(as)', [candidates]), '(as)');
+                [previews] = reply.deepUnpack();
+                debug(`previews ${JSON.stringify(previews)}`);
+            } catch (e) {
+                debug(`no previews: ${e.message}`);
+            }
+        }
+        if (shown !== this._shown)
+            return; // newer candidates came meanwhile
         this._candidates.destroy_all_children();
         candidates.forEach((latex, i) => {
             const button = new St.Button({
                 style_class: 'button',
-                label: latex,
                 name: `candidate${i}`,
                 can_focus: false,
+                child: candidateLabel(previews[i] ?? latex, latex),
             });
             button.connect('clicked', () => this._choose(i));
             this._candidates.add_child(button);
         });
+        // An invisible two-line candidate keeps the row's height whatever
+        // it holds, so the pad never changes size and the canvas stays put.
+        this._candidates.add_child(new St.Button({
+            style_class: 'button',
+            name: 'placeholder',
+            opacity: 0,
+            reactive: false,
+            can_focus: false,
+            child: candidateLabel('½', '\\frac{1}{2}'),
+        }));
         debug(`status ${status} candidates ${JSON.stringify(candidates)}`);
         this._place();
     }
