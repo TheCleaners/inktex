@@ -5,7 +5,9 @@
    speaks input-method-v2 to it) or KWin (Plasma's; it starts fcitx5
    itself, which speaks input-method-v1 to it).
 2. fcitx5 with only its D-Bus module, the Wayland frontends, the keyboard
-   engine and InkTeX loaded from the build tree.
+   engine and InkTeX loaded from the build tree. At first only a plain US
+   layout is configured: the pad's commits work all the same. Then InkTeX
+   is added and selected.
 3. A GTK4 window with a text entry, the "application" (text-input-v3).
 4. Keys go in as a user's would, through the compositor, by key code on a
    US layout: from one virtual keyboard and pointer for the whole test on
@@ -45,10 +47,10 @@ PROFILE = """\
 [Groups/0]
 Name=Default
 Default Layout=us
-DefaultIM=inktex
+DefaultIM=keyboard-us
 
 [Groups/0/Items/0]
-Name=inktex
+Name=keyboard-us
 Layout=
 
 [GroupOrder]
@@ -203,7 +205,7 @@ def main():
         open(path, "a").close()
     inktest.show_logs_on_failure(*logs.values())
 
-    # fcitx5's configuration: InkTeX as the only input method.
+    # fcitx5's configuration: only a plain US layout. InkTeX is added later.
     profile_dir = os.path.join(os.environ["XDG_CONFIG_HOME"], "fcitx5")
     os.makedirs(profile_dir)
     with open(os.path.join(profile_dir, "profile"), "w") as f:
@@ -258,22 +260,44 @@ def main():
         texts = [line for line in probe.lines if line.startswith("TEXT ")]
         return ast.literal_eval(texts[-1][5:]) if texts else ""
 
+    from gi.repository import Gio, GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
     try:
+        # Only the plain layout is configured: keys go through untouched, yet
+        # the addon is loaded and takes the pad's commits.
+        keys.type("\\a")
+        probe.until(text_is("\\a"), "a backslash typed with the plain layout")
+        checks.eq("the plain layout types a backslash", last_text(), "\\a")
+        bus.call_sync("org.inktex.Frontend", "/org/inktex/Frontend1", "org.inktex.Frontend1",
+                      "Commit", GLib.Variant("(s)", ("1 ",)), None,
+                      Gio.DBusCallFlags.NONE, 5000, None)
+        probe.until(text_is("\\a1 "), "the pad's text with the plain layout")
+        checks.eq("the pad commits with InkTeX not among the input methods", last_text(), "\\a1 ")
+        # InkTeX added to the input methods, as in the settings, and
+        # selected: fcitx5's second input method is its "active" one.
+        def controller(method, args=None):
+            bus.call_sync("org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1",
+                          method, args, None, Gio.DBusCallFlags.NONE, 5000, None)
+        controller("SetInputMethodGroupInfo", GLib.Variant(
+            "(ssa(ss))", ("Default", "us", [("keyboard-us", ""), ("inktex", "")])))
+        controller("Activate")
+        time.sleep(0.3)
+        p = "\\a1 "
         keys.type("\\alpha ")
-        probe.until(text_is("α "), "α in the entry")
-        checks.eq("\\alpha commits α", last_text(), "α ")
+        probe.until(text_is(p + "α "), "α in the entry")
+        checks.eq("\\alpha commits α", last_text(), p + "α ")
         keys.type("x^2")
-        probe.until(text_is("α x²"), "x² in the entry")
-        checks.eq("x^2 commits x²", last_text(), "α x²")
+        probe.until(text_is(p + "α x²"), "x² in the entry")
+        checks.eq("x^2 commits x²", last_text(), p + "α x²")
         # Keys TeX mode does not take are forwarded to the application.
         keys.type(" ab")
-        probe.until(text_is("α x² ab"), "plain keys in the entry")
-        checks.eq("plain keys pass through", last_text(), "α x² ab")
+        probe.until(text_is(p + "α x² ab"), "plain keys in the entry")
+        checks.eq("plain keys pass through", last_text(), p + "α x² ab")
         # Escape gives the literal command.
         keys.type("\\be")
         keys.key("Escape")
-        probe.until(text_is("α x² ab\\be"), "the literal command")
-        checks.eq("escape commits the literal text", last_text(), "α x² ab\\be")
+        probe.until(text_is(p + "α x² ab\\be"), "the literal command")
+        checks.eq("escape commits the literal text", last_text(), p + "α x² ab\\be")
         if pad_bin:
             pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
                        last_text, start_probe, log_has)

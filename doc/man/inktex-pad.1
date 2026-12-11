@@ -44,7 +44,9 @@ as the last one used gets the keyboard back.
 On GNOME, when InkTeX is not the active input source, the pad inserts the
 candidate through GNOME Shell's own input method, as the on\-screen
 keyboard does, so it works whatever the input source.
-Elsewhere, when no input method is there to take it (InkTeX is not the
+With fcitx5, InkTeX is loaded when fcitx5 starts, so it takes the
+candidate whatever the input method, even when InkTeX is not among them.
+Otherwise, when no input method is there to take it (InkTeX is not the
 active input method, or the framework does not support the pad yet), or
 on GNOME when no text field has the keyboard, the candidate is copied to
 the clipboard instead, and the pad says so.

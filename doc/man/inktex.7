@@ -29,8 +29,6 @@ or select it for the session with
 .RE
 .PP
 Switch back with the desktop's usual input source shortcut.
-On GNOME, the drawing pad inserts formulas whatever the input source;
-InkTeX needs to be the input source only for TeX mode.
 .PP
 With fcitx5, add InkTeX in
 .B fcitx5\-configtool
@@ -42,6 +40,11 @@ With fcitx5, add InkTeX in
 .PP
 fcitx5 loads InkTeX into its own process; restart fcitx5 after installing
 or upgrading it.
+.PP
+The drawing pad inserts formulas whatever the input method: on GNOME, and
+with fcitx5 once InkTeX is installed, even when InkTeX is not among the
+input methods.
+InkTeX needs to be selected only for TeX mode.
 .SH TEX MODE
 Outside of a command, keys pass through unchanged: TeX mode does not get in
 the way of ordinary typing.

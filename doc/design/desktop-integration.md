@@ -38,6 +38,10 @@ The table needs two frontends and two pad hosts, all backed by one core.
 - **How engines are loaded:** fcitx5 engines are C++ addons loaded into the
   fcitx5 process. inktex-fcitx5 is therefore a small C++ layer over the core's
   C ABI, following the same pattern as fcitx5-mozc and fcitx5-rime.
+- **Loaded at startup:** the addon is not on-demand, so fcitx5 loads it
+  even when InkTeX is not among the user's input methods. The pad's
+  commits then work whatever the input method; TeX mode still needs
+  InkTeX selected.
 - **IBus on Plasma:** IBus also runs on Plasma Wayland, so inktex-ibus is a
   fallback there. fcitx5 is the primary path on KDE because it is the
   framework Plasma users already run.

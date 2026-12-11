@@ -56,10 +56,11 @@ ibus engine inktex          # then type \alpha, x^2, \hat{x}, …
 ```
 
 To try the fcitx5 addon, install it (`cmake --install build`, to the same
-prefix as fcitx5, usually `/usr`), restart fcitx5, and add InkTeX in
+prefix as fcitx5, usually `/usr`) and restart fcitx5. The drawing pad
+then works whatever the input method; for TeX mode, add InkTeX in
 `fcitx5-configtool`.
 
-To try the drawing pad with InkTeX active in fcitx5 or IBus,
+To try the drawing pad with InkTeX installed for fcitx5 or IBus,
 and a model fetched as below, run `inktex-pad` (or `cargo run -p inktex-pad`)
 from a text field, draw, and click a candidate. Bind it to a shortcut to
 open it from anywhere. To collect your handwriting as test data, create
