@@ -34,7 +34,7 @@ what is captured.
 
 | Model | Input | License | Weights | Size | Notes |
 |---|---|---|---|---|---|
-| TexTeller | image | Apache-2.0 | published, including ONNX encoder and decoder | ~300M | Strong on handwriting benchmarks (CROHME, HME100K, MathWriting). ViT encoder + TrOCR decoder. Runs on CPU in fp32 at roughly a second per formula on an 8-core laptop; faster quantized or on GPU. |
+| TexTeller | image | Apache-2.0 | published, including ONNX encoder and decoder | ~300M | Trained on 80M image–formula pairs, whose handwritten part includes the training *and test* sets of public handwriting datasets: its scores on those benchmarks (CROHME, HME100K, MathWriting) overstate how it reads unseen handwriting, which only InkTeX's own evaluation set measures. ViT encoder + TrOCR decoder. On 8 CPU threads, about 0.45 s per short formula in fp32 and 0.25 s in int8. |
 | pix2tex / LaTeX-OCR | image | MIT | published | small | Trained mainly on printed formulas. Weak on handwriting. |
 | CoMER, BTTR, ICAL, TAMER, PosFormer | image | varies, check each | CROHME checkpoints | small | Research models. Lower accuracy than TexTeller. Beam search needs reimplementing outside the ONNX graph. |
 | Small VLMs fine-tuned for math (Qwen-VL-based) | image | base-model license | some | billions of params | Accurate but too heavy for interactive use. |
