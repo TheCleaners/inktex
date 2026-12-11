@@ -166,6 +166,11 @@ void Engine::keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) {
         return;
     }
     auto *ic = event.inputContext();
+    // Settings changed since the last key apply from here on (between
+    // compositions only).
+    if (inktex_tex_reload_settings(state(ic)->tex())) {
+        INKTEX_DEBUG() << "settings applied";
+    }
     // The raw key: the keysym as the layout produced it, as IBus reports.
     const auto key = event.rawKey();
     const bool handled = inktex_tex_process_key(

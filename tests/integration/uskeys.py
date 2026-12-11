@@ -12,7 +12,8 @@ _ROWS = [("1234567890-=", 2), ("qwertyuiop[]", 16), ("asdfghjkl;'`", 30),
 KEYCODES = {ch: base + i for row, base in _ROWS for i, ch in enumerate(row)}
 KEYCODES[" "] = 57
 SHIFTED = dict(zip('~!@#$%^&*()_+{}|:"<>?', "`1234567890-=[]\\;',./"))
-NAMED_KEYS = {"Escape": 1, "BackSpace": 14, "Return": 28, "space": 57}
+NAMED_KEYS = {"Escape": 1, "BackSpace": 14, "Tab": 15, "Return": 28, "space": 57,
+              "Up": 103, "Down": 108}
 
 
 def strokes(ch):

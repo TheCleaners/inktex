@@ -1,0 +1,118 @@
+.TH INKTEX\-SETTINGS 1 "" "InkTeX" "User Commands"
+.SH NAME
+inktex\-settings \- settings window of the InkTeX input method
+.SH SYNOPSIS
+.B inktex\-settings
+.br
+.B inktex\-settings
+.BR \-\-version " | " \-\-help
+.SH DESCRIPTION
+.B inktex\-settings
+opens the settings of the InkTeX input method (see
+.BR inktex (7)).
+It is in the desktop's application list as
+.BR "InkTeX Settings" ;
+on GNOME, the settings button of the InkTeX extension opens it too.
+Each change is saved at once in the settings file (see
+.BR "SETTINGS FILE" ).
+Running it again while it is open brings the window to the front.
+.PP
+The settings are:
+.TP
+.B Superscripts and subscripts
+In TeX mode,
+.B ^2
+types \(S2 and
+.B _2
+types \[u2082].
+Off,
+.B ^
+and
+.B _
+are typed as they are.
+.TP
+.B Candidates per page
+How many matches the TeX mode candidate list shows at once, 1 to 9.
+.TP
+.B Model
+The recognition model:
+.B Automatic
+uses the installed model with the highest priority (see
+.BR inktex\-recognizer (1)).
+The list shows the installed models, which it asks the recognizer for.
+A chosen model that is no longer installed stays chosen and is marked so;
+until it is installed again, the recognizer uses the automatic choice.
+.TP
+.B Use the GPU
+Whether the recognizer may use the GPU, when ONNX Runtime can.
+.TP
+.B Save formulas for testing
+Each candidate you pick on the pad is saved with the ink it was
+recognized from (see
+.BR inktex\-pad (1)).
+.SH SETTINGS FILE
+The settings are in
+.IR $XDG_CONFIG_HOME/inktex/config.toml ,
+in TOML; every InkTeX program reads it.
+Missing keys have their defaults; unknown keys and invalid values are
+reported on standard error by the program reading them, and ignored.
+The window rewrites the whole file, so comments and keys it does not know
+are not kept.
+.PP
+.RS
+.EX
+[tex]
+scripts = true        # superscripts and subscripts
+page_size = 9         # candidates per page, 1 to 9
+.sp
+[recognition]
+model = ""            # a model id; "": automatic
+gpu = true            # use the GPU when ONNX Runtime can
+.sp
+[pad]
+record = false        # save picked formulas with their ink
+.EE
+.RE
+.PP
+Changes apply without restarting anything: TeX mode reads the file again
+at the next text field it is used in (IBus) or the next key between
+compositions (fcitx5), the recognizer before the next formula, and the
+pad each time it saves a formula.
+.SH OPTIONS
+.TP
+.B \-\-version
+Print the version and exit.
+.TP
+.BR \-h ", " \-\-help
+Print a usage summary and exit.
+.SH ENVIRONMENT
+.TP
+.B XDG_CONFIG_HOME
+Where the settings file is
+.RI ( ~/.config
+when unset).
+.TP
+.B INKTEX_DEBUG
+When set, print what the window does (the models found, each save) to
+standard output.
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/inktex/config.toml
+The settings
+.RI ( ~/.config/inktex/config.toml
+by default).
+.TP
+.I /usr/share/applications/org.inktex.Settings.desktop
+The entry in the desktop's application list.
+.SH EXIT STATUS
+.TP
+.B 0
+The window was closed.
+.TP
+.B 2
+An unknown argument.
+.SH SEE ALSO
+.BR inktex (7),
+.BR inktex\-pad (1),
+.BR inktex\-recognizer (1),
+.BR inktex\-ibus (1)

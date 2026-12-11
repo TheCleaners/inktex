@@ -101,6 +101,10 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
 - **Candidate previews:** the extension asks `inktex-pad --shell` for
   each candidate's preview (`Ink1.Preview`) and shows it above the LaTeX,
   as the window pad does; the rendering is the core's.
+- **Settings:** the extension's settings button (`prefs.js`, run by GNOME's
+  preferences host) starts InkTeX Settings (`inktex-settings`) through its
+  desktop entry and closes; the settings themselves are not repeated in the
+  extension.
 - **Keep the extension small:** canvas, candidate strip, D-Bus calls and
   the shell insertion fallback only. No recognition logic lives in it, and it keeps no strokes of its
   own beyond the one being drawn.

@@ -66,8 +66,9 @@ fn encoder_plan(files: &Files, webgpu: bool, gpu_allowed: bool) -> Vec<(&str, De
 }
 
 /// `INKTEX_GPU=0` keeps everything on the CPU.
-fn gpu_allowed() -> bool {
-    std::env::var_os("INKTEX_GPU").is_none_or(|v| v != "0")
+/// The GPU is used unless the settings or `INKTEX_GPU=0` turn it off.
+fn gpu_allowed(settings: bool) -> bool {
+    settings && std::env::var_os("INKTEX_GPU").is_none_or(|v| v != "0")
 }
 
 fn debug(args: std::fmt::Arguments<'_>) {
@@ -77,7 +78,7 @@ fn debug(args: std::fmt::Arguments<'_>) {
 }
 
 impl OnnxBackend {
-    pub fn load(model: &Model, threads: usize) -> Result<OnnxBackend, Error> {
+    pub fn load(model: &Model, threads: usize, gpu: bool) -> Result<OnnxBackend, Error> {
         let m = &model.manifest;
         if m.architecture != Architecture::VisionEncoderDecoder {
             return Err(Error::new(format!("{:?} is not supported", m.architecture)));
@@ -107,7 +108,7 @@ impl OnnxBackend {
         };
         let webgpu = ep::WebGPU::is_available().unwrap_or(false);
         let mut encoder = None;
-        for (file, device) in encoder_plan(&m.files, webgpu, gpu_allowed()) {
+        for (file, device) in encoder_plan(&m.files, webgpu, gpu_allowed(gpu)) {
             match session(file, device) {
                 Ok(s) => {
                     encoder = Some((s, device));

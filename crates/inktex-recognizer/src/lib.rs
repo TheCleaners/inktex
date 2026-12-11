@@ -80,11 +80,13 @@ pub struct Recognizer {
 }
 
 impl Recognizer {
-    /// Loads `model` (required except for the stub backend) on `choice`.
+    /// Loads `model` (required except for the stub backend) on `choice`;
+    /// `gpu`: whether the GPU may be used.
     pub fn load(
         choice: BackendChoice,
         model: Option<&Model>,
         threads: usize,
+        gpu: bool,
     ) -> Result<Recognizer, Error> {
         let render = model
             .map(|m| m.manifest.render_options())
@@ -94,7 +96,7 @@ impl Recognizer {
             BackendChoice::Stub => Box::new(StubBackend),
             BackendChoice::Auto | BackendChoice::OnnxRuntime => {
                 let model = model.ok_or_else(|| Error::new("no model given or installed"))?;
-                load_onnx(model, threads)?
+                load_onnx(model, threads, gpu)?
             }
         };
         Ok(Recognizer {
@@ -144,13 +146,19 @@ impl Recognizer {
 }
 
 #[cfg(feature = "onnxruntime")]
-fn load_onnx(model: &Model, threads: usize) -> Result<Box<dyn Backend>, Error> {
-    Ok(Box::new(onnx::OnnxBackend::load(model, threads)?))
+fn load_onnx(model: &Model, threads: usize, gpu: bool) -> Result<Box<dyn Backend>, Error> {
+    Ok(Box::new(onnx::OnnxBackend::load(model, threads, gpu)?))
 }
 
 #[cfg(not(feature = "onnxruntime"))]
-fn load_onnx(_model: &Model, _threads: usize) -> Result<Box<dyn Backend>, Error> {
+fn load_onnx(_model: &Model, _threads: usize, _gpu: bool) -> Result<Box<dyn Backend>, Error> {
     Err(Error::new("this build has no onnxruntime backend"))
+}
+
+/// The user's settings (`$XDG_CONFIG_HOME/inktex/config.toml`); problems
+/// with the file are reported on stderr, and defaults used.
+pub fn settings() -> inktex_config::Config {
+    inktex_config::read("inktex-recognizer")
 }
 
 /// Default inference threads: the available cores, at most 8.
@@ -176,7 +184,7 @@ mod tests {
     #[test]
     fn stub_recognizes_strokes() {
         use inktex_core::ink::{Point, StrokeId};
-        let mut r = Recognizer::load(BackendChoice::Stub, None, 1).unwrap();
+        let mut r = Recognizer::load(BackendChoice::Stub, None, 1, true).unwrap();
         let s = Stroke {
             id: StrokeId(0),
             points: vec![Point::new(0.0, 0.0, 0.0), Point::new(10.0, 10.0, 8.0)],

@@ -66,6 +66,13 @@ When set, print debugging messages to standard error.
 .TP
 .I /usr/share/ibus/component/inktex.xml
 The IBus component file naming the engine and this program.
+.TP
+.I $XDG_CONFIG_HOME/inktex/config.toml
+The user's settings (see
+.BR inktex\-settings (1)),
+section
+.BR [tex] ;
+read again when it changes, from the next text field TeX mode is used in.
 .SH EXIT STATUS
 0 when the daemon goes away, 1 on errors (for example when no
 .B ibus\-daemon
@@ -82,6 +89,7 @@ ibus engine inktex
 .RE
 .SH SEE ALSO
 .BR inktex (7),
+.BR inktex\-settings (1),
 .BR inktex\-pad (1),
 .BR ibus (1),
 .BR ibus\-daemon (1)

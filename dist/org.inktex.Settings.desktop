@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=InkTeX Settings
+Comment=Settings for the InkTeX math input method
+Exec=inktex-settings
+Icon=preferences-desktop-keyboard
+Terminal=false
+Categories=Settings;DesktopSettings;GTK;
+Keywords=math;LaTeX;TeX;handwriting;input method;
+StartupNotify=true

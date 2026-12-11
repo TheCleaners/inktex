@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 inktex-core.workspace = true
+inktex-config.workspace = true
 zbus.workspace = true
 gtk4.workspace = true
 gtk4-layer-shell.workspace = true

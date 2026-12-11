@@ -149,16 +149,16 @@ fn run(o: &Options) -> Result<(), Error> {
     }
 }
 
-fn model(o: &Options) -> Result<Option<Model>, Error> {
-    match (&o.model, o.backend) {
-        (Some(spec), _) => manifest::find(spec).map(Some),
-        (None, BackendChoice::Stub) => Ok(None),
-        (None, _) => manifest::discover()
-            .into_iter()
-            .next()
-            .map(Some)
-            .ok_or_else(|| Error::new("no recognition model installed (see --model)")),
-    }
+/// The model and whether the GPU may be used, from the options and the
+/// user's settings.
+fn model(o: &Options) -> Result<(Option<Model>, bool), Error> {
+    let settings = inktex_recognizer::settings();
+    let model = manifest::choose(
+        o.model.as_deref(),
+        settings.recognition.model.as_deref(),
+        o.backend != BackendChoice::Stub,
+    )?;
+    Ok((model, settings.recognition.gpu))
 }
 
 /// An input file: ink (rendered as the model expects) or an image.
@@ -201,8 +201,8 @@ fn run_input(
 }
 
 fn recognize(o: &Options) -> Result<(), Error> {
-    let model = model(o)?;
-    let mut r = Recognizer::load(o.backend, model.as_ref(), o.threads)?;
+    let (model, gpu) = model(o)?;
+    let mut r = Recognizer::load(o.backend, model.as_ref(), o.threads, gpu)?;
     let mut failed = false;
     for path in &o.files {
         let input = read_input(path)?;
@@ -236,9 +236,9 @@ fn recognize(o: &Options) -> Result<(), Error> {
 }
 
 fn bench(o: &Options) -> Result<(), Error> {
-    let model = model(o)?;
+    let (model, gpu) = model(o)?;
     let t = Instant::now();
-    let mut r = Recognizer::load(o.backend, model.as_ref(), o.threads)?;
+    let mut r = Recognizer::load(o.backend, model.as_ref(), o.threads, gpu)?;
     println!(
         "backend {} ({}) model {} threads {}: loaded in {} ms",
         r.backend_id(),

@@ -99,9 +99,13 @@ def main():
     checks.eq("the pad shows candidates as they read", shown, ["½", "x²+1"])
 
     # Clicking the candidate commits it through the IBus engine. Recording
-    # is on (its directory exists): the formula is saved as an ink file.
+    # is on in the settings: the formula is saved as an ink file, in a
+    # directory the pad creates.
+    config = os.path.join(os.environ["XDG_CONFIG_HOME"], "inktex")
+    os.makedirs(config, exist_ok=True)
+    with open(os.path.join(config, "config.toml"), "w") as f:
+        f.write("[pad]\nrecord = true\n")
     recorded = os.path.join(os.environ["XDG_DATA_HOME"], "inktex", "recorded")
-    os.makedirs(recorded)
     before = last_text()
     session.click("candidate0")
     committed = before + "\\stub{"
@@ -113,7 +117,8 @@ def main():
     checks.true("the commit went through the IBus engine", log_has("ink", "via frontend"))
     # The recording is an ink file the recognizer reads, labelled with the
     # chosen candidate; the stub recognizes the same strokes the same way.
-    files = inktest.wait_for(lambda: os.listdir(recorded), what="the recorded formula")
+    files = inktest.wait_for(lambda: os.path.isdir(recorded) and os.listdir(recorded),
+                             what="the recorded formula")
     check = subprocess.run([recognizer, "recognize", "--backend", "stub",
                             os.path.join(recorded, files[0])],
                            capture_output=True, text=True, timeout=30)
@@ -153,6 +158,23 @@ def main():
     time.sleep(0.2)
     checks.true("hiding the pad closes the ink service, and the bus rejects nothing",
                 hidden.returncode == 0 and not log_has("bus", "Rejected"))
+
+    # The extension's settings button opens InkTeX Settings, through its
+    # desktop entry (here one that records being started).
+    if os.path.exists(gnomesession.PREFS_HOST):
+        started = os.path.join(work, "settings-started")
+        with open(os.path.join(session.apps, "applications", "org.inktex.Settings.desktop"),
+                  "w") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=InkTeX Settings\n"
+                    f"Exec=touch {started}\n")
+        subprocess.run(["gdbus", "call", "--session", "--dest", "org.gnome.Shell",
+                        "--object-path", "/org/gnome/Shell",
+                        "--method", "org.gnome.Shell.Extensions.OpenExtensionPrefs",
+                        gnomesession.UUID, "", "{}"],
+                       capture_output=True, timeout=10)
+        inktest.wait_for(lambda: os.path.exists(started), timeout=30,
+                         what="InkTeX Settings started from the extension's settings")
+        checks.true("the extension's settings open InkTeX Settings", os.path.exists(started))
 
     session.close()
     checks.exit()

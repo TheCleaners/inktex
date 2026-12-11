@@ -1,0 +1,16 @@
+[package]
+name = "inktex-settings"
+description = "Settings window for the InkTeX input method"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+inktex-config.workspace = true
+# 4.10: accessible relations (the build requires GTK 4.12 for the pad anyway).
+gtk4 = { workspace = true, features = ["v4_10"] }
+
+[lints]
+workspace = true

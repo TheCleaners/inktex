@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use inktex_config::Recognition;
 use inktex_core::ink::{STROKE_FORMAT_VERSION, Stroke};
 use zbus::{OwnedVariant, Variant, fdo, interface};
 
@@ -111,9 +112,30 @@ impl Service {
 }
 
 fn worker(config: Config, jobs: mpsc::Receiver<Job>) {
-    let mut recognizer: Option<Result<Recognizer, Error>> = None;
+    // The recognizer, loaded for the recognition settings it was loaded
+    // with: the settings are read for each request (a small file), and a
+    // change loads the recognizer again, so it applies at once.
+    let mut loaded: Option<(Recognition, Result<Recognizer, Error>)> = None;
     for job in jobs {
-        let r = recognizer.get_or_insert_with(|| load(&config));
+        let wanted = crate::settings().recognition;
+        if loaded.as_ref().is_none_or(|(had, _)| *had != wanted) {
+            let r = load(&config, &wanted);
+            match &r {
+                Ok(r) => eprintln!(
+                    "inktex-recognizer: loaded model {} ({}, {})",
+                    if r.model_id().is_empty() {
+                        "-"
+                    } else {
+                        r.model_id()
+                    },
+                    r.backend_id(),
+                    r.placement()
+                ),
+                Err(e) => eprintln!("inktex-recognizer: {e}"),
+            }
+            loaded = Some((wanted, r));
+        }
+        let (_, r) = loaded.as_mut().expect("loaded above");
         let result = match r {
             Ok(r) => {
                 let refs: Vec<&Stroke> = job.strokes.iter().collect();
@@ -125,18 +147,13 @@ fn worker(config: Config, jobs: mpsc::Receiver<Job>) {
     }
 }
 
-fn load(config: &Config) -> Result<Recognizer, Error> {
-    let model: Option<Model> = match (&config.model, config.backend) {
-        (Some(spec), _) => Some(manifest::find(spec)?),
-        (None, BackendChoice::Stub) => None,
-        (None, _) => Some(
-            manifest::discover()
-                .into_iter()
-                .next()
-                .ok_or_else(|| Error::new("no recognition model installed"))?,
-        ),
-    };
-    Recognizer::load(config.backend, model.as_ref(), config.threads)
+fn load(config: &Config, settings: &Recognition) -> Result<Recognizer, Error> {
+    let model: Option<Model> = manifest::choose(
+        config.model.as_deref(),
+        settings.model.as_deref(),
+        config.backend != BackendChoice::Stub,
+    )?;
+    Recognizer::load(config.backend, model.as_ref(), config.threads, settings.gpu)
 }
 
 fn option_u32(options: &HashMap<String, OwnedVariant>, key: &str) -> fdo::Result<Option<u32>> {

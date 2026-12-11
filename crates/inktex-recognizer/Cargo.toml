@@ -19,6 +19,7 @@ onnxruntime = ["dep:ort"]
 
 [dependencies]
 inktex-core.workspace = true
+inktex-config.workspace = true
 zbus.workspace = true
 serde.workspace = true
 serde_json.workspace = true

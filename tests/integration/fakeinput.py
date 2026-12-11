@@ -6,7 +6,8 @@ line, and answers each with "ok":
     move X Y        pointer to an absolute position in logical pixels
     down / up       left button
     touch-down X Y / touch-move X Y / touch-up    one finger
-    key NAME        press and release Escape, BackSpace, Return or space
+    key NAME        press and release Escape, BackSpace, Tab, Return, space,
+                    Up or Down
     type TEXT       type the rest of the line
     quit
 

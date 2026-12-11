@@ -63,13 +63,19 @@ then works whatever the input method; for TeX mode, add InkTeX in
 To try the drawing pad with InkTeX installed for fcitx5 or IBus,
 and a model fetched as below, run `inktex-pad` (or `cargo run -p inktex-pad`)
 from a text field, draw, and click a candidate. Bind it to a shortcut to
-open it from anywhere. To collect your handwriting as test data, create
-`~/.local/share/inktex/recorded/`: the pad saves each formula you pick
-there (see `inktex-pad(1)`). On GNOME, install InkTeX (GNOME lists only
+open it from anywhere. To collect your handwriting as test data, turn on
+"Save formulas for testing" in InkTeX Settings (`inktex-settings`): the
+pad saves each formula you pick in `~/.local/share/inktex/recorded/` (see
+`inktex-pad(1)`). On GNOME, install InkTeX (GNOME lists only
 installed IBus engines), enable the extension with
 `gnome-extensions enable inktex@thecleaners.github.io`, and log in again.
 The pad then works with any input source; for TeX mode, add InkTeX under
 Settings, Keyboard, Input Sources.
+
+InkTeX Settings (`inktex-settings`, in the application list; on GNOME also
+the extension's settings button) sets TeX mode's superscripts and
+subscripts and candidates per page, the recognition model, the GPU, and
+recording. Changes apply at once (see `inktex-settings(1)`).
 
 To try recognition, fetch the TexTeller model (int8, about 540 MB,
 Apache-2.0) and recognize the sample ink:

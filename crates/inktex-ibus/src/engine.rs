@@ -82,14 +82,19 @@ pub struct Engine {
     shown_preedit: String,
     shown_candidates: Option<(Vec<String>, Option<usize>)>,
     content_type: (u32, u32),
+    /// The user's settings file, read again when it changes.
+    settings: inktex_config::Watch,
 }
 
 impl Engine {
     pub fn new(path: String, focus: SharedFocus) -> Engine {
+        let mut settings = inktex_config::Watch::new("inktex-ibus");
+        let tex = TexMode::new(settings.changed().unwrap_or_default().tex);
         Engine {
             path,
             focus,
-            tex: TexMode::default(),
+            tex,
+            settings,
             shown_preedit: String::new(),
             shown_candidates: None,
             content_type: (0, 0),
@@ -110,6 +115,11 @@ impl Engine {
         };
         let held = self.focus.lock().expect("focus lock").focus_in(ctx, client);
         crate::debug(format_args!("focus in {context} ({client})"));
+        // Settings changed meanwhile apply from here on.
+        if let Some(config) = self.settings.changed() {
+            self.abandon(emitter).await?;
+            self.tex.set_config(config.tex);
+        }
         if let Some(text) = held {
             crate::debug(format_args!("held text committed to {}", self.path));
             Self::commit_text(emitter, &wire::text(&text)).await?;

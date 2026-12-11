@@ -233,6 +233,52 @@ pub fn find(spec: &str) -> Result<Model, Error> {
         .ok_or_else(|| Error::new(format!("no model {spec:?} (searched {:?})", search_path())))
 }
 
+/// The model to load: `explicit` (`--model`) must exist; `preferred` (the
+/// user's settings) is used when installed, otherwise the default with a
+/// warning; otherwise the first in `discover()`. `None` when no model is
+/// needed (the stub backend).
+pub fn choose(
+    explicit: Option<&str>,
+    preferred: Option<&str>,
+    needs_model: bool,
+) -> Result<Option<Model>, Error> {
+    choose_with(
+        explicit,
+        preferred,
+        needs_model,
+        find,
+        || discover().into_iter().next(),
+        |w| eprintln!("inktex-recognizer: {w}"),
+    )
+}
+
+fn choose_with(
+    explicit: Option<&str>,
+    preferred: Option<&str>,
+    needs_model: bool,
+    find: impl Fn(&str) -> Result<Model, Error>,
+    first: impl FnOnce() -> Option<Model>,
+    mut warn: impl FnMut(String),
+) -> Result<Option<Model>, Error> {
+    if let Some(spec) = explicit {
+        return find(spec).map(Some);
+    }
+    if !needs_model {
+        return Ok(None);
+    }
+    if let Some(spec) = preferred {
+        match find(spec) {
+            Ok(m) => return Ok(Some(m)),
+            Err(e) => warn(format!(
+                "the model chosen in the settings: {e}; using the default"
+            )),
+        }
+    }
+    first()
+        .map(Some)
+        .ok_or_else(|| Error::new("no recognition model installed (see --model)"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,6 +303,57 @@ mod tests {
         );
         let m = Manifest::parse(&text).unwrap();
         assert_eq!(m.files.encoder_gpu.as_deref(), Some("encoder_fp16.onnx"));
+    }
+
+    #[test]
+    fn shipped_int8_manifest_parses() {
+        let m = Manifest::parse(include_str!(
+            "../../../dist/models/texteller-int8/model.toml"
+        ))
+        .unwrap();
+        assert_eq!(m.id, "texteller-int8");
+        assert!(m.priority > Manifest::parse(TEXTELLER).unwrap().priority);
+        assert_eq!(
+            m.files.encoder_gpu.as_deref(),
+            Some("encoder_model_fp16.onnx")
+        );
+    }
+
+    #[test]
+    fn chooses_explicit_then_settings_then_default() {
+        let model = |id: &str| {
+            let mut manifest = Manifest::parse(TEXTELLER).unwrap();
+            manifest.id = id.into();
+            Model {
+                dir: PathBuf::new(),
+                manifest,
+            }
+        };
+        let find = |spec: &str| match spec {
+            "a" | "b" => Ok(model(spec)),
+            _ => Err(Error::new(format!("no model {spec:?}"))),
+        };
+        let pick = |explicit, preferred, needs| {
+            let mut warnings = Vec::new();
+            let chosen = choose_with(
+                explicit,
+                preferred,
+                needs,
+                find,
+                || Some(model("first")),
+                |w| warnings.push(w),
+            );
+            (chosen.map(|m| m.map(|m| m.manifest.id)), warnings.len())
+        };
+        assert_eq!(pick(Some("a"), Some("b"), true), (Ok(Some("a".into())), 0));
+        assert!(pick(Some("gone"), Some("b"), true).0.is_err());
+        assert_eq!(pick(None, Some("b"), true), (Ok(Some("b".into())), 0));
+        assert_eq!(
+            pick(None, Some("gone"), true),
+            (Ok(Some("first".into())), 1)
+        );
+        assert_eq!(pick(None, None, true), (Ok(Some("first".into())), 0));
+        assert_eq!(pick(None, Some("b"), false), (Ok(None), 0));
     }
 
     #[test]

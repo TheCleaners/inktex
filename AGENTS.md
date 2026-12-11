@@ -18,6 +18,7 @@ crates/inktex-core/     platform-independent core (Rust; sync, no I/O)
   src/render.rs         ink → grayscale image (what every backend sees)
   src/keysym.rs         X keysyms → core keys (IBus and fcitx5 both use them)
   src/session.rs        ink session: recognition requests, stale results, candidates
+crates/inktex-config/   the settings file (config.toml): format, reading, writing
 crates/inktex-ibus/     IBus frontend (Rust, zbus; no libibus)
   src/address.rs        finding ibus-daemon's bus
   src/wire.rs           IBus serialized objects
@@ -29,6 +30,7 @@ crates/inktex-pad/      drawing pad (GTK4, wlr-layer-shell)
   src/window.rs         the pad as a window or layer surface
   src/shell.rs          org.inktex.Ink1 for the GNOME Shell extension
   src/dbus.rs           Recognizer1 and Frontend1 clients
+crates/inktex-settings/ settings window (GTK4), edits the settings file
 crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)
   src/manifest.rs       model directories and model.toml
   src/preprocess.rs     rendered region → model input tensor
@@ -37,7 +39,8 @@ crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)
   src/onnx.rs           ONNX Runtime backend (only module that uses ort)
   src/service.rs        org.inktex.Recognizer1
 frontends/fcitx5/       fcitx5 addon (C++20 over the C ABI) and its test
-frontends/gnome-shell/  GNOME Shell extension: the pad's drawing on GNOME
+frontends/gnome-shell/  GNOME Shell extension: the pad's drawing on GNOME;
+                        prefs.js opens inktex-settings
 dist/                   files installed as-is or after configure_file
   models/               model manifests (weights are downloaded, not committed)
 doc/design/             design documents
@@ -98,6 +101,10 @@ ibus engine inktex            # select it; switch back with your usual engine
 ## Rules
 
 ### Layering
+- **Settings live in one file, read through inktex-config.** A new setting
+  goes in its format there (with a default, so old files still work), in
+  `inktex-settings`, and in `inktex-settings(1)`; programs read it again
+  when the file changes rather than needing a restart.
 - **inktex-core is synchronous and does no I/O.** No async, no D-Bus, no
   files, no threads. Frontends translate framework events into core calls.
   This keeps the core usable from fcitx5 (in-process C++), from future
@@ -128,8 +135,9 @@ ibus engine inktex            # select it; switch back with your usual engine
 - **C++:** C++20 or newer (`CMAKE_CXX_STANDARD 20`, no extensions).
 - **JavaScript:** only the GNOME Shell extension, as GJS ES modules. It
   draws, makes D-Bus calls, and inserts what the IBus engine did not take
-  through the shell's input method; the ink and every other decision stay
-  in `inktex-pad --shell`. `shell-version` in its `metadata.json` lists only
+  through the shell's input method; its preferences (`prefs.js`) only open
+  `inktex-settings`. The ink and every other decision stay in
+  `inktex-pad --shell`. `shell-version` in its `metadata.json` lists only
   versions the `gnome_shell` test has run on.
 - **Dependencies:** prefer crates Debian already packages, with version
   floors no higher than Debian's (see `doc/design/packaging.md`). Anything

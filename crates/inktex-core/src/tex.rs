@@ -167,6 +167,12 @@ impl TexMode {
         &self.config
     }
 
+    /// Takes new settings; any composition in progress ends.
+    pub fn set_config(&mut self, config: TexConfig) {
+        self.config = config;
+        self.state = State::Idle;
+    }
+
     /// Whether a composition is in progress (a preedit is showing).
     pub fn is_composing(&self) -> bool {
         self.state != State::Idle

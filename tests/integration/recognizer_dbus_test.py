@@ -105,6 +105,23 @@ def main():
               error_of("Recognize", recognize([[(float("nan"), 0.0, 0.0, -1.0)]])), invalid)
     checks.eq("still serving", len(call("Recognize", recognize(vee), "(a(sd))")), 1)
 
+    # Changed recognition settings load the recognizer again at the next
+    # request, once; other settings do not.
+    def loads():
+        with open(log) as f:
+            return f.read().count("inktex-recognizer: loaded model")
+    before = loads()
+    config = os.path.join(os.environ["XDG_CONFIG_HOME"], "inktex")
+    os.makedirs(config, exist_ok=True)
+    with open(os.path.join(config, "config.toml"), "w") as f:
+        f.write("[recognition]\ngpu = false\n")
+    call("Recognize", recognize(vee), "(a(sd))")
+    call("Recognize", recognize(vee), "(a(sd))")
+    with open(os.path.join(config, "config.toml"), "a") as f:
+        f.write("[tex]\nscripts = false\n")
+    call("Recognize", recognize(vee), "(a(sd))")
+    checks.eq("a settings change reloads the recognizer once", loads(), before + 1)
+
     backends = call("ListBackends", None, "(a(ssb))")
     checks.true("stub backend listed", ("stub", ) == tuple(b[0] for b in backends if b[0] == "stub"))
     checks.eq("no models installed", call("ListModels", None, "(a(sssas))"), [])

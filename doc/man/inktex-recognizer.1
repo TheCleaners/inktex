@@ -87,7 +87,9 @@ answered.
 .TP
 .BI \-\-model " id\fR|\fPdir"
 The model to use: an installed model's id, or a model directory.
-The default is the installed model with the highest priority (see
+The default is the model chosen in the settings (see
+.BR SETTINGS ),
+otherwise the installed model with the highest priority (see
 .BR MODELS ).
 .TP
 .BI \-\-backend " name"
@@ -155,7 +157,7 @@ the original, with an fp16 copy of the encoder for the GPU (see
 .BR GPU ).
 .B "tools/fetch\-texteller.sh \-\-fp32"
 installs the original fp32 model (about 1.3\~GB) to
-.IR \&.\|.\|./models/texteller
+.I \&.\|.\|./models/texteller
 instead; when both are installed, the int8 one is preferred.
 .B tools/quantize\-model.py
 makes the int8 model from the fp32 one.
@@ -176,12 +178,28 @@ stays on the CPU, where it is faster.
 This cuts the time per formula roughly in half.
 Distribution builds of ONNX Runtime have no WebGPU provider; with them,
 or when no GPU can be used, everything runs on the CPU.
+.SH SETTINGS
+The recognizer reads the user's settings file,
+.I $XDG_CONFIG_HOME/inktex/config.toml
+(see
+.BR inktex\-settings (1)),
+section
+.BR [recognition] :
+.B model
+chooses the model when
+.B \-\-model
+does not (a chosen model that is not installed is reported, and the
+default used instead), and
+.B gpu = false
+keeps everything on the CPU.
+The service reads the file before each formula and loads the model again
+when these change, so a change applies from the next formula.
 .SH ENVIRONMENT
 .TP
 .B INKTEX_GPU
 Set to
 .B 0
-to keep everything on the CPU.
+to keep everything on the CPU, whatever the settings say.
 .TP
 .B INKTEX_DEBUG
 When set, report on standard error why the GPU encoder could not be used.
@@ -208,6 +226,10 @@ under each of
 .TP
 .I /usr/share/dbus\-1/services/org.inktex.Recognizer.service
 The D\-Bus activation file that starts the service.
+.TP
+.I $XDG_CONFIG_HOME/inktex/config.toml
+The user's settings (see
+.BR SETTINGS ).
 .PP
 A model id found in several directories is taken from the first.
 .SH EXIT STATUS
@@ -246,5 +268,6 @@ inktex\-recognizer bench \-\-threads 4 tests/data/ink/one\-half.json
 .RE
 .SH SEE ALSO
 .BR inktex (7),
+.BR inktex\-settings (1),
 .BR inktex\-ibus (1),
 .BR dbus\-daemon (1)

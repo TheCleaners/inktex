@@ -7,14 +7,15 @@
 //! Ownership: `inktex_tex_new` returns a handle that the caller frees with
 //! `inktex_tex_free`. Strings returned by the getters are owned by the
 //! handle and stay valid until the next call that changes it
-//! (`process_key`, `select_on_page`, `reset`) or until it is freed. All
+//! (`process_key`, `select_on_page`, `reset`, `reload_settings` returning
+//! true) or until it is freed. All
 //! strings are UTF-8 and NUL-terminated. A handle must not be used from
 //! two threads at once. Null handles are accepted and do nothing.
 #![allow(unsafe_code)]
 
 use std::ffi::{CString, c_char};
 
-use inktex_core::{Modifiers, TexConfig, TexMode, keysym};
+use inktex_core::{Modifiers, TexMode, keysym};
 
 /// Modifier bits for `inktex_tex_process_key`.
 pub const INKTEX_MOD_SHIFT: u32 = 1 << 0;
@@ -25,6 +26,8 @@ pub const INKTEX_MOD_SUPER: u32 = 1 << 3;
 /// TeX mode for one input context.
 pub struct InktexTex {
     tex: TexMode,
+    /// The user's settings file, read again when it changes.
+    settings: inktex_config::Watch,
     commit: CString,
     preedit: CString,
     labels: Vec<CString>,
@@ -37,8 +40,11 @@ fn c_string(s: String) -> CString {
 
 impl InktexTex {
     fn new() -> InktexTex {
+        let mut settings = inktex_config::Watch::new("inktex");
+        let config = settings.changed().unwrap_or_default();
         let mut t = InktexTex {
-            tex: TexMode::new(TexConfig::default()),
+            tex: TexMode::new(config.tex),
+            settings,
             commit: CString::default(),
             preedit: CString::default(),
             labels: Vec::new(),
@@ -86,7 +92,8 @@ pub extern "C" fn inktex_version() -> *const c_char {
     concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
 }
 
-/// A new TeX-mode state machine with the default configuration.
+/// A new TeX-mode state machine with the user's settings
+/// (`$XDG_CONFIG_HOME/inktex/config.toml`; defaults without one).
 #[unsafe(no_mangle)]
 pub extern "C" fn inktex_tex_new() -> *mut InktexTex {
     Box::into_raw(Box::new(InktexTex::new()))
@@ -168,6 +175,33 @@ pub unsafe extern "C" fn inktex_tex_reset(t: *mut InktexTex) {
     if let Some(t) = unsafe { handle_mut(t) } {
         t.tex.reset();
         t.refresh(String::new());
+    }
+}
+
+/// Applies the user's settings if the file changed since they were last
+/// read. Only between compositions: while one is in progress nothing is
+/// read, and the frontend calls again later (for example before each key
+/// press). Returns whether new settings were applied. Cheap when nothing
+/// changed (one `stat`).
+///
+/// # Safety
+/// `t` is null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inktex_tex_reload_settings(t: *mut InktexTex) -> bool {
+    // SAFETY: see the function's contract.
+    let Some(t) = (unsafe { handle_mut(t) }) else {
+        return false;
+    };
+    if t.tex.is_composing() {
+        return false;
+    }
+    match t.settings.changed() {
+        Some(config) => {
+            t.tex.set_config(config.tex);
+            t.refresh(String::new());
+            true
+        }
+        None => false,
     }
 }
 

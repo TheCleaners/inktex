@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/inktex-core", "crates/inktex-ibus", "crates/inktex-recognizer", "crates/inktex-capi", "crates/inktex-pad"]
+members = ["crates/inktex-core", "crates/inktex-config", "crates/inktex-ibus", "crates/inktex-recognizer", "crates/inktex-capi", "crates/inktex-pad", "crates/inktex-settings"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ homepage = "https://github.com/TheCleaners/inktex"
 
 [workspace.dependencies]
 inktex-core = { path = "crates/inktex-core", version = "0.1.0" }
+inktex-config = { path = "crates/inktex-config", version = "0.1.0" }
 # Version floors match what Debian packages, so distribution builds can use them.
 zbus = { version = "6.3", default-features = false, features = ["default-rt", "proxy", "service"] }
 serde = { version = "1.0", features = ["derive"] }

@@ -6,7 +6,8 @@ Prints "ready" once both are on the seat, then reads commands from stdin,
 one per line, and answers each with "ok":
     move X Y        pointer to an absolute position in output pixels
     down / up       left button
-    key NAME        press and release Escape, BackSpace, Return or space
+    key NAME        press and release Escape, BackSpace, Tab, Return, space,
+                    Up or Down
     type TEXT       type the rest of the line (US layout characters only)
     quit
 

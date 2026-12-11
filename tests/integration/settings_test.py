@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""inktex-settings, used from the keyboard on a headless sway.
+
+1. Private session bus with the stub recognizer (D-Bus activated) and one
+   installed model manifest; a settings file choosing a model that is not
+   installed.
+2. The window lists the installed models through the recognizer.
+3. Space toggles the first switch (superscripts and subscripts), Tab moves
+   on, Down lowers the candidates per page: each change is saved at once,
+   and what was there and not shown (the model) is kept.
+
+Usage: settings_test.py <inktex-settings> <inktex-recognizer>
+"""
+import os
+import subprocess
+import sys
+
+import inktest
+from fcitx5_wayland_test import Input, wait_for_socket
+from gtkprobe import Lines
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    settings_bin, recognizer = sys.argv[1:]
+    inktest.require("sway")
+
+    work = inktest.isolate()
+    services = os.path.join(work, "services")
+    os.makedirs(services)
+    logs = {name: os.path.join(work, f"{name}.log")
+            for name in ("compositor", "input", "settings", "recognizer")}
+    for path in logs.values():
+        open(path, "a").close()
+    wrapper = os.path.join(work, "recognizer.sh")
+    with open(wrapper, "w") as f:
+        f.write(f"#!/bin/sh\nexec {recognizer} serve --backend stub "
+                f">>{logs['recognizer']} 2>&1\n")
+    os.chmod(wrapper, 0o755)
+    with open(os.path.join(services, "org.inktex.Recognizer.service"), "w") as f:
+        f.write(f"[D-BUS Service]\nName=org.inktex.Recognizer\nExec={wrapper}\n")
+    inktest.private_session_bus(work, service_dirs=[services])
+    for var in ("WAYLAND_DISPLAY", "DISPLAY", "SWAYSOCK"):
+        os.environ.pop(var, None)
+    inktest.show_logs_on_failure(*logs.values())
+
+    # An installed model (its manifest is all ListModels reads).
+    model = os.path.join(os.environ["XDG_DATA_HOME"], "inktex", "models", "texteller-int8")
+    os.makedirs(model)
+    with open(os.path.join(HERE, "..", "..", "dist", "models", "texteller-int8",
+                           "model.toml")) as src, \
+            open(os.path.join(model, "model.toml"), "w") as dst:
+        dst.write(src.read())
+    config_dir = os.path.join(os.environ["XDG_CONFIG_HOME"], "inktex")
+    os.makedirs(config_dir)
+    config = os.path.join(config_dir, "config.toml")
+    with open(config, "w") as f:
+        f.write('[recognition]\nmodel = "elsewhere"\n')
+
+    conf = os.path.join(work, "sway.conf")
+    with open(conf, "w") as f:
+        f.write("output * resolution 800x600\n")
+    sway_env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
+                    WLR_LIBINPUT_NO_DEVICES="1")
+    sway = inktest.start(["sway", "-c", conf], env=sway_env,
+                         stdout=subprocess.DEVNULL, stderr=open(logs["compositor"], "w"))
+    wait_for_socket(sway, "sway")
+    keys = Input("sway", work, logs["input"])
+    keys.attach()
+
+    checks = inktest.Checks()
+    env = dict(os.environ, INKTEX_DEBUG="1", GDK_BACKEND="wayland", GTK_A11Y="none",
+               GSK_RENDERER="cairo")
+    app = inktest.start([settings_bin], env=env,
+                        stdout=subprocess.PIPE, stderr=open(logs["settings"], "w"))
+    out = Lines(app, "inktex-settings")
+    models = out.until(lambda line: line.startswith("inktex-settings: models"),
+                       "the model list", timeout=30)
+    checks.eq("the installed models are listed", models,
+              "inktex-settings: models: texteller-int8")
+
+    def saved():
+        with open(config) as f:
+            return f.read()
+
+    # The window opens with the keyboard on its first control.
+    keys.key("space")
+    out.until(lambda line: line.startswith("inktex-settings: saved"), "the first save")
+    checks.true("space toggles superscripts and subscripts off, saved at once",
+                "scripts = false" in saved())
+    keys.key("Tab")
+    keys.key("Down")
+    inktest.wait_for(lambda: "page_size = 8" in saved(), what="the page size saved")
+    text = saved()
+    checks.true("Down lowers the candidates per page", "page_size = 8" in text)
+    checks.true("a model that is not installed stays chosen", 'model = "elsewhere"' in text)
+
+    # For looking at the window: INKTEX_TEST_SCREENSHOT=out.png (needs grim).
+    shot = os.environ.get("INKTEX_TEST_SCREENSHOT")
+    if shot:
+        subprocess.run(["grim", shot], check=False, timeout=10)
+    keys.close()
+    checks.exit()
+
+
+if __name__ == "__main__":
+    main()

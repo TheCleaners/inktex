@@ -28,7 +28,7 @@
 | `inktex-fcitx5` | fcitx5 addon `.so` (`$libdir/fcitx5`), addon and input method descriptors (`share/fcitx5/{addon,inputmethod}`); CMake component `fcitx5` | fcitx5 |
 | `inktex-recognizer` | Recognizer service and command-line tool (bindir), D-Bus activation file, CPU backend; CMake component `recognizer` | libonnxruntime |
 | `inktex-model-small` | Default small model | — |
-| `inktex-pad` | GTK4 layer-shell pad (KDE, wlroots, X11), bindir; CMake component `pad` (built when GTK 4 and gtk4-layer-shell are found, `-DINKTEX_PAD=ON\|OFF\|AUTO`); Rust crates `gtk4` 0.11 and `gtk4-layer-shell` 0.8, as in Debian | gtk4, gtk4-layer-shell |
+| `inktex-pad` | GTK4 layer-shell pad (KDE, wlroots, X11) and the settings window `inktex-settings` with its desktop entry, bindir; CMake component `pad` (built when GTK 4 and gtk4-layer-shell are found, `-DINKTEX_PAD=ON\|OFF\|AUTO`); Rust crates `gtk4` 0.11 and `gtk4-layer-shell` 0.8, as in Debian | gtk4, gtk4-layer-shell |
 | `gnome-shell-extension-inktex` | GNOME pad extension | gnome-shell |
 | `inktex-backend-vulkan` | Vulkan or WebGPU backend | Vulkan loader |
 | `inktex-backend-cuda`, `-rocm`, `-openvino` | Vendor backends | vendor runtimes (outside distribution repos) |

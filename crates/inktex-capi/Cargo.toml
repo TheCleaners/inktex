@@ -12,6 +12,7 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 inktex-core.workspace = true
+inktex-config.workspace = true
 
 [lints]
 workspace = true

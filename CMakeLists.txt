@@ -39,7 +39,8 @@ if(NOT INKTEX_PAD STREQUAL "OFF")
     pkg_check_modules(INKTEX_PAD_DEPS QUIET gtk4>=4.12 gtk4-layer-shell-0>=1.0)
   endif()
   if(INKTEX_PAD_DEPS_FOUND)
-    set(_pad_crate inktex-pad)
+    # The settings window needs only GTK, but is built with the pad.
+    set(_pad_crate inktex-pad inktex-settings)
   elseif(INKTEX_PAD STREQUAL "ON")
     message(FATAL_ERROR "INKTEX_PAD=ON needs GTK 4 and gtk4-layer-shell development files")
   endif()
@@ -144,6 +145,12 @@ if(_pad_crate)
   install(DIRECTORY frontends/gnome-shell/inktex@thecleaners.github.io
           DESTINATION "${CMAKE_INSTALL_DATADIR}/gnome-shell/extensions"
           COMPONENT pad)
+  install(PROGRAMS $<TARGET_FILE:inktex-settings>
+          DESTINATION "${CMAKE_INSTALL_BINDIR}"
+          COMPONENT pad)
+  install(FILES dist/org.inktex.Settings.desktop
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+          COMPONENT pad)
 endif()
 
 # --- Manual pages --------------------------------------------------------
@@ -152,7 +159,8 @@ endif()
 # reproducible builds).
 string(TIMESTAMP INKTEX_MAN_DATE "%Y-%m-%d" UTC)
 set(INKTEX_MANPAGES inktex.7 common inktex-ibus.1 ibus
-                    inktex-recognizer.1 recognizer inktex-pad.1 pad)
+                    inktex-recognizer.1 recognizer inktex-pad.1 pad
+                    inktex-settings.1 pad)
 set(INKTEX_MAN_OUTPUTS "")
 while(INKTEX_MANPAGES)
   list(POP_FRONT INKTEX_MANPAGES _page _component)
@@ -181,7 +189,7 @@ if(BUILD_TESTING)
   # Without the pad's system libraries, its crate is left out.
   set(_cargo_exclude "")
   if(NOT _pad_crate)
-    set(_cargo_exclude --exclude inktex-pad)
+    set(_cargo_exclude --exclude inktex-pad --exclude inktex-settings)
   endif()
   add_test(NAME cargo_test
            COMMAND "${Rust_CARGO_CACHED}" test --workspace ${_cargo_exclude} --quiet
@@ -294,6 +302,11 @@ if(BUILD_TESTING)
                        $<TARGET_FILE:inktex-recognizer>)
       set_tests_properties(gnome_shell PROPERTIES
                            LABELS integration TIMEOUT 180 SKIP_RETURN_CODE 77)
+      add_test(NAME settings
+               COMMAND "${Python3_EXECUTABLE}" "${_it}/settings_test.py"
+                       $<TARGET_FILE:inktex-settings> $<TARGET_FILE:inktex-recognizer>)
+      set_tests_properties(settings PROPERTIES
+                           LABELS integration TIMEOUT 120 SKIP_RETURN_CODE 77)
       # The same in real applications; each skips when not installed.
       foreach(_browser firefox chromium)
         add_test(NAME gnome_${_browser}

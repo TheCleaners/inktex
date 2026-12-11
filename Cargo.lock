@@ -737,7 +737,16 @@ dependencies = [
 name = "inktex-capi"
 version = "0.1.0"
 dependencies = [
+ "inktex-config",
  "inktex-core",
+]
+
+[[package]]
+name = "inktex-config"
+version = "0.1.0"
+dependencies = [
+ "inktex-core",
+ "toml",
 ]
 
 [[package]]
@@ -754,6 +763,7 @@ name = "inktex-ibus"
 version = "0.1.0"
 dependencies = [
  "futures-core",
+ "inktex-config",
  "inktex-core",
  "insta",
  "serde",
@@ -767,6 +777,7 @@ dependencies = [
  "futures-core",
  "gtk4",
  "gtk4-layer-shell",
+ "inktex-config",
  "inktex-core",
  "serde",
  "serde_json",
@@ -779,6 +790,7 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "image",
+ "inktex-config",
  "inktex-core",
  "ndarray",
  "ort",
@@ -786,6 +798,14 @@ dependencies = [
  "serde_json",
  "toml",
  "zbus",
+]
+
+[[package]]
+name = "inktex-settings"
+version = "0.1.0"
+dependencies = [
+ "gtk4",
+ "inktex-config",
 ]
 
 [[package]]

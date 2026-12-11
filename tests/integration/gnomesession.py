@@ -22,6 +22,8 @@ SOURCE = os.path.dirname(os.path.dirname(HERE))
 UUID = "inktex@thecleaners.github.io"
 EXTENSION = os.path.join(SOURCE, "frontends", "gnome-shell", UUID)
 DISPLAY = "wayland-inktex"
+# GNOME's host for extensions' preferences windows (D-Bus activated).
+PREFS_HOST = "/usr/share/gnome-shell/org.gnome.Shell.Extensions"
 BTN_LEFT = 0x110
 
 # The "user" session without the overview: at startup it would take the
@@ -114,7 +116,7 @@ class Session:
         work = inktest.isolate()
         logs = {name: os.path.join(work, f"{name}.log")
                 for name in ("shell", "ibus", "probe", "pad", "ink", "recognizer", "bus",
-                                  *extra_logs)}
+                             "prefs", *extra_logs)}
         for path in logs.values():
             open(path, "a").close()
         inktest.show_logs_on_failure(*logs.values())
@@ -131,6 +133,20 @@ class Session:
             os.chmod(wrapper, 0o755)
             with open(os.path.join(services, f"{name}.service"), "w") as f:
                 f.write(f"[D-BUS Service]\nName={name}\nExec={wrapper}\n")
+        # GNOME's host for extension preferences, on the test's display,
+        # finding applications in self.apps first.
+        self.apps = os.path.join(work, "apps")
+        os.makedirs(os.path.join(self.apps, "applications"))
+        if os.path.exists(PREFS_HOST):
+            wrapper = os.path.join(work, "prefs.sh")
+            with open(wrapper, "w") as f:
+                f.write("#!/bin/sh\n"
+                        f"export WAYLAND_DISPLAY={DISPLAY} GDK_BACKEND=wayland GTK_A11Y=none "
+                        f"GSK_RENDERER=cairo XDG_DATA_DIRS={self.apps}:/usr/local/share:/usr/share\n"
+                        f"exec gjs -m {PREFS_HOST} >>{logs['prefs']} 2>&1\n")
+            os.chmod(wrapper, 0o755)
+            with open(os.path.join(services, "org.gnome.Shell.Extensions.service"), "w") as f:
+                f.write(f"[D-BUS Service]\nName=org.gnome.Shell.Extensions\nExec={wrapper}\n")
         for var in ("WAYLAND_DISPLAY", "DISPLAY", "GTK_IM_MODULE", "QT_IM_MODULE",
                     "XMODIFIERS", "IBUS_ADDRESS"):
             os.environ.pop(var, None)

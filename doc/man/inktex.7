@@ -126,6 +126,11 @@ x^{10}    \(-> x\(S1\[u2070]
 If any character has no Unicode superscript or subscript form, the input is
 kept as typed (for example
 .BR e^{i\e\&pi} ).
+Superscripts and subscripts can be turned off in the settings, and then
+.B ^
+and
+.B _
+are typed as they are.
 .SS Accents
 Accent commands followed by a single character in braces combine with it:
 .RS
@@ -168,7 +173,19 @@ On GNOME the InkTeX Shell extension draws the pad as part of the shell,
 so there too the application keeps the keyboard; without the extension
 the pad is an ordinary window, and the formula goes in when you click back
 into the field or close the pad.
+.SH SETTINGS
+.BR inktex\-settings (1),
+.B InkTeX Settings
+in the desktop's application list, sets superscripts and subscripts, the
+candidates per page, the recognition model, the use of the GPU, and
+recording.
+On GNOME the InkTeX extension's settings button opens it.
+The settings are in
+.IR ~/.config/inktex/config.toml ,
+which every InkTeX program reads; changes apply without restarting
+anything.
 .SH SEE ALSO
+.BR inktex\-settings (1),
 .BR inktex\-ibus (1),
 .BR inktex\-pad (1),
 .BR inktex\-recognizer (1),

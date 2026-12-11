@@ -232,6 +232,20 @@ def main():
     c2.settle()
     checks.eq("a new context works after Destroy", c2.commits, ["β "])
 
+    # Settings changed while running apply from the next focus-in.
+    config = os.path.join(os.environ["XDG_CONFIG_HOME"], "inktex")
+    os.makedirs(config, exist_ok=True)
+    with open(os.path.join(config, "config.toml"), "w") as f:
+        f.write("[tex]\nscripts = false\n")
+    c2.ic.focus_out()
+    c2.ic.focus_in()
+    c2.settle()
+    c2.commits.clear()
+    passed = c2.type("x^2")
+    c2.settle()
+    checks.eq("with scripts off in the settings, ^ is typed as is",
+              (passed, c2.commits), ("x^2", []))
+
     daemon.terminate()
     daemon.wait(timeout=5)
     try:

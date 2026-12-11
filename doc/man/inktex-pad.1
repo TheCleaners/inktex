@@ -58,16 +58,19 @@ active input method, or the framework does not support the pad yet), or
 on GNOME when no text field has the keyboard, the candidate is copied to
 the clipboard instead, and the pad says so.
 .SS Recording
-While the directory
+While
+.B Save formulas for testing
+is on in
+.BR inktex\-settings (1)
+.RB ( record " in the " [pad]
+section of the settings file), every candidate you pick is saved in
 .I $XDG_DATA_HOME/inktex/recorded/
-exists, every candidate you pick is saved there with the strokes it was
-recognized from, as an ink file
+with the strokes it was recognized from, as an ink file
 .RI ( time .json,
 the format
 .BR inktex\-recognizer (1)
 reads), labelled with the candidate.
-Create the directory to start recording and remove it to stop; nothing is
-recorded otherwise.
+Nothing is recorded otherwise.
 The label is what you picked, which may not be what you wrote: check
 recordings before using them to measure recognition, for example with
 .BR "inktex\-recognizer recognize" .
@@ -114,12 +117,19 @@ recordings) to standard output.
 .TP
 .B XDG_DATA_HOME
 Where the recording directory is.
+.TP
+.B XDG_CONFIG_HOME
+Where the settings file is.
 .SH FILES
 .TP
 .I $XDG_DATA_HOME/inktex/recorded/
-Recorded formulas, while the directory exists
+Recorded formulas
 .RI ( ~/.local/share/inktex/recorded/
 by default).
+.TP
+.I $XDG_CONFIG_HOME/inktex/config.toml
+The settings (see
+.BR inktex\-settings (1)).
 .TP
 .I /usr/share/gnome\-shell/extensions/inktex@thecleaners.github.io/
 The GNOME Shell extension.
@@ -144,5 +154,6 @@ An unknown argument.
 The GNOME Shell extension supports GNOME 51.
 .SH SEE ALSO
 .BR inktex (7),
+.BR inktex\-settings (1),
 .BR inktex\-recognizer (1),
 .BR inktex\-ibus (1)

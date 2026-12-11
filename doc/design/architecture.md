@@ -121,6 +121,28 @@
 - Keeping the ink in the pad keeps the frontends thin: a frontend only
   commits text, and needs no stroke handling or recognizer client.
 
+### Settings
+- One file, `$XDG_CONFIG_HOME/inktex/config.toml`, holds the user's
+  settings for every program: TeX mode (`[tex]`), recognition
+  (`[recognition]`: model, GPU) and the pad (`[pad]`: recording).
+- **inktex-config** (`crates/inktex-config`) owns the format: parsing,
+  writing, the path, and noticing changes. Missing keys keep their
+  defaults; unknown keys and invalid values are warnings, not errors, so a
+  file written by a newer InkTeX works with an older one. The core takes
+  the result (`TexConfig`) and does no I/O.
+- **No restarts:** each program reads the file again when it changes, at a
+  point where nothing is in progress. The IBus engine checks at focus-in;
+  the fcitx5 addon before each key between compositions
+  (`inktex_tex_reload_settings`); the recognizer before each formula,
+  loading the model again when the recognition settings changed; the pad
+  when it saves a formula. Checking is one `stat`.
+- **inktex-settings** (`crates/inktex-settings`) is a GTK4 window that
+  edits the file, saving each change at once and replacing the file in one
+  step. It asks the recognizer for the installed models
+  (`Recognizer1.ListModels`). It is plain GTK so it fits every desktop; on
+  GNOME the extension's settings button (`prefs.js`) opens it rather than
+  repeating the settings in JavaScript.
+
 ## Ink-mode data flow
 
 1. The user opens the pad (`inktex-pad`, typically bound to a shortcut;

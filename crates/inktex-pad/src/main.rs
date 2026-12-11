@@ -20,6 +20,12 @@ macro_rules! debug {
     };
 }
 
+/// The user's settings, read each time (the file is small and read
+/// rarely); problems with it are reported on stderr, and defaults used.
+pub fn settings() -> inktex_config::Config {
+    inktex_config::read("inktex-pad")
+}
+
 mod dbus;
 mod ink;
 mod record;

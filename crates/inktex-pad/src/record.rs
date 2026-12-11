@@ -1,8 +1,8 @@
 //! Recording formulas as ink files, for fixtures and the evaluation set.
 //!
-//! Recording is on while `$XDG_DATA_HOME/inktex/recorded/` exists: each
-//! chosen candidate is saved there with the strokes it was recognized
-//! from, the candidate as the label, in the ink file format the recognizer
+//! Recording is on while the settings say `[pad] record = true`: each
+//! chosen candidate is saved in `$XDG_DATA_HOME/inktex/recorded/` with the
+//! strokes it was recognized from, the candidate as the label, in the ink file format the recognizer
 //! reads (`inktex-recognizer recognize FILE` checks it).
 
 use std::path::PathBuf;
@@ -32,14 +32,23 @@ pub fn strokes(doc: &InkDocument) -> Vec<Vec<[f64; 4]>> {
         .collect()
 }
 
-/// Where recordings go; recording is off unless it exists.
+/// Where recordings go, created when needed; `None` while recording is off.
 fn directory() -> Option<PathBuf> {
+    if !crate::settings().pad.record {
+        return None;
+    }
     let data = std::env::var_os("XDG_DATA_HOME")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
     let dir = data.join("inktex").join("recorded");
-    dir.is_dir().then_some(dir)
+    match std::fs::create_dir_all(&dir) {
+        Ok(()) => Some(dir),
+        Err(e) => {
+            eprintln!("inktex-pad: cannot record in {}: {e}", dir.display());
+            None
+        }
+    }
 }
 
 /// Saves `strokes` labelled `label`, when recording is on.

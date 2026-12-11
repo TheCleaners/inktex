@@ -1,0 +1,15 @@
+[package]
+name = "inktex-config"
+description = "The InkTeX settings file: its format, reading and writing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+inktex-core.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true
