@@ -99,19 +99,43 @@ installs it with its manifest.
   5. Zero-pad right and bottom to 448×448.
 
   These parameters live in the model manifest, not in code.
-- **Decoding:**
-  - Greedy with a KV cache, starting from token 0 (`<s>`), not the
-    `decoder_start_token_id` in the model config.
-  - Cross-attention cache entries from step 0 are reused for every later
-    step.
+- **Decoding:** with a KV cache, starting from token 0 (`<s>`), not the
+  `decoder_start_token_id` in the model config. Cross-attention cache
+  entries from the first step are reused for every later step.
+  - **One answer:** greedy decoding that checks a draft, the previous
+    answer. While the user writes, each answer is mostly the previous one
+    with a little more. Every decoder run feeds the last accepted token and
+    up to 12 tokens the draft proposes, and goes on along the proposal while
+    the model's own choice agrees with it. After a difference, the last 3
+    accepted tokens find the place in the draft again (the nearest
+    occurrence). The answer is the same as plain greedy decoding; a good
+    draft only means fewer runs. On the CPU a run is bound by reading the
+    weights: with int8, checking 8 tokens takes 10 ms against 9 ms for one.
+    Replaying the pad's recognitions of MathWriting formulas (a request at
+    every pause of 350 ms or more between strokes) needs about half as many
+    decoder runs as plain greedy decoding (1.9 times fewer).
+  - **Several candidates:** beam search, at most 3 beams decoded as one
+    batch, scored by the mean log-probability of their tokens. Once the
+    first hypothesis ends after n tokens, the others get at most n/2 + 2
+    more steps: a mean score can never rule out a beam that keeps repeating
+    a confident token. Unfinished hypotheses rank after finished ones.
 - **Detokenizing:** the tokenizer is RoBERTa byte-level BPE. Decoding ids to
   text only needs the vocabulary, the added-token list, and the inverse
   GPT-2 byte map, so no tokenizer library is required.
 - **Postprocessing:** trim whitespace and remove one outer pair of display
   delimiters (`\[…\]`, `$$…$$`, `$…$`) if the model adds them; the commit
   form decides how a formula is wrapped.
-- **Candidates:** greedy decoding gives one candidate, scored by the mean
-  log-probability of its tokens. More candidates need beam search.
+- **Candidates:** a request for one candidate is decoded greedily; a
+  request for more, by beam search. The pad asks in two rounds: one answer
+  as soon as the pen rests, three candidates once it has rested longer (see
+  [architecture.md](architecture.md)). The recognizer keeps the last
+  single-answer image's encoding, so the second round only decodes.
+  On 1,000 MathWriting test formulas (int8), three beams put the right
+  answer (after normalizing) among the candidates for 64.0%, against 50.9%
+  for greedy decoding; their best candidate is right as often as greedy
+  decoding's (51.1%), so the first answer stays greedy. No output of greedy
+  decoding there has unbalanced braces, so decoding needs no syntax
+  constraint.
 - **Accuracy on MathWriting's test set** (7,644 handwritten formulas,
   converted with `tools/inkml-to-ink.py`, int8, `inktex-recognizer eval`):
   17.7% exact, 50.5% after normalizing, token error rate 10.0%. About 240

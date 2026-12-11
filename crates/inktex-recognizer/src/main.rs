@@ -382,14 +382,14 @@ fn bench(o: &Options) -> Result<(), Error> {
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
     for path in &o.files {
         let input = read_input(path)?;
-        run_input(&mut r, &input, 1)?; // warm-up
+        run_input(&mut r, &input, o.max)?; // warm-up
         let rss_before = rss_kib();
         let mut total = Duration::ZERO;
         let mut sums = [0.0f64; 3];
         let mut tokens = 0;
         for _ in 0..o.repeat {
             let t = Instant::now();
-            run_input(&mut r, &input, 1)?;
+            run_input(&mut r, &input, o.max)?;
             total += t.elapsed();
             if let Some(tm) = r.last_timings() {
                 sums[0] += ms(tm.preprocess);

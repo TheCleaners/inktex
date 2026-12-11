@@ -42,6 +42,8 @@ crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)
   src/detok.rs          byte-level BPE token ids → text
   src/backend.rs        Backend trait, stub backend
   src/onnx.rs           ONNX Runtime backend (only module that uses ort)
+  src/draft.rs          greedy decoding that checks a draft (the last answer)
+  src/beam.rs           beam search (several candidates)
   src/service.rs        org.inktex.Recognizer1
   src/eval.rs           measuring recognition: normalizing, token error rate
 frontends/fcitx5/       fcitx5 addon (C++20 over the C ABI) and its test

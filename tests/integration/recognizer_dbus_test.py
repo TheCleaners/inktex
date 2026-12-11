@@ -82,8 +82,11 @@ def main():
 
     # Activation: the first call starts the service.
     got = call("Recognize", recognize(vee, {"format": GLib.Variant("u", 1)}), "(a(sd))")
-    checks.eq("one candidate", len(got), 1)
+    # The default asks for several: the stub adds an alternative.
+    checks.eq("the result and an alternative", [c[0] for c in got[1:]], ["\\stub{alternative}"])
     checks.true("stub result", got and got[0][0].startswith("\\stub{"))
+    one = call("Recognize", recognize(vee, {"max_candidates": GLib.Variant("u", 1)}), "(a(sd))")
+    checks.eq("max_candidates 1 gives one", [c[0] for c in one], [got[0][0]])
     checks.true("activated", bus.call_sync(
         "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
         "NameHasOwner", GLib.Variant("(s)", (NAME,)), GLib.VariantType("(b)"),
@@ -103,7 +106,7 @@ def main():
               invalid)
     checks.eq("non-finite point refused",
               error_of("Recognize", recognize([[(float("nan"), 0.0, 0.0, -1.0)]])), invalid)
-    checks.eq("still serving", len(call("Recognize", recognize(vee), "(a(sd))")), 1)
+    checks.eq("still serving", len(call("Recognize", recognize(vee), "(a(sd))")), 2)
 
     # Changed recognition settings load the recognizer again at the next
     # request, once; other settings do not.
@@ -141,7 +144,7 @@ def main():
     checks.true("not before the timeout", time.monotonic() - start >= 1.0)
 
     # And activation brings it back.
-    checks.eq("reactivated", len(call("Recognize", recognize(vee), "(a(sd))")), 1)
+    checks.eq("reactivated", len(call("Recognize", recognize(vee), "(a(sd))")), 2)
 
     # A call arriving just as the service decides it is idle must still be
     # answered (doc/formal/RecognizerIdle.tla). The next instance pauses
@@ -149,13 +152,13 @@ def main():
     # pause, so the call is in flight while the service goes away.
     inktest.wait_for(gone, timeout=15, step=0.2, what="idle exit")
     write_wrapper(stub_delay_ms=2000, idle_pause_ms=1000)
-    checks.eq("slow instance answers", len(call("Recognize", recognize(vee), "(a(sd))")), 1)
+    checks.eq("slow instance answers", len(call("Recognize", recognize(vee), "(a(sd))")), 2)
     idle_before = idle_lines()
     inktest.wait_for(lambda: idle_lines() > idle_before, timeout=15, step=0.02,
                      what="idle decision")
     try:
         got = call("Recognize", recognize(vee), "(a(sd))")
-        checks.eq("call during idle exit answered", len(got), 1)
+        checks.eq("call during idle exit answered", len(got), 2)
     except GLib.Error as e:
         checks.true(f"call during idle exit answered ({e.message})", False)
     checks.exit()

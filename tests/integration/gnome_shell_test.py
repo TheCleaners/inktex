@@ -163,7 +163,7 @@ def main():
     # chosen candidate; the stub recognizes the same strokes the same way.
     files = inktest.wait_for(lambda: os.path.isdir(recorded) and os.listdir(recorded),
                              what="the recorded formula")
-    check = subprocess.run([recognizer, "recognize", "--backend", "stub",
+    check = subprocess.run([recognizer, "recognize", "--backend", "stub", "--max", "1",
                             os.path.join(recorded, files[0])],
                            capture_output=True, text=True, timeout=30)
     checks.true("the chosen formula is recorded with its strokes as the label",

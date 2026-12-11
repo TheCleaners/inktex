@@ -8,12 +8,17 @@ use std::time::Duration;
 
 use gtk4::glib;
 use inktex_core::ink::Point;
-use inktex_core::session::{Added, InkSession, Status};
+use inktex_core::session::{Added, InkSession, RecognitionRequest, Status};
 
 use crate::dbus;
 
 /// Recognize after the pen rests this long.
 pub const PAUSE: Duration = Duration::from_millis(350);
+
+/// Ask for alternatives once the first answer has been up this long with
+/// the pen at rest: asking sooner would hold up the next stroke's
+/// recognition, which waits for the request that is out.
+pub const ALTERNATIVES_PAUSE: Duration = Duration::from_millis(400);
 
 pub struct Ink {
     pub session: InkSession,
@@ -130,12 +135,34 @@ fn edited(ink: &SharedInk) {
 }
 
 /// Sends the next recognition request, if one is due. The session allows
-/// one at a time; each answer pumps again.
+/// one at a time; each answer pumps again. With nothing left to recognize,
+/// asks for alternatives after a further rest.
 fn pump(ink: &SharedInk) {
     let Some(req) = ink.borrow_mut().session.next_request() else {
+        let generation = ink.borrow().generation;
+        let weak = Rc::downgrade(ink);
+        glib::timeout_add_local_once(ALTERNATIVES_PAUSE, move || {
+            if let Some(ink) = weak.upgrade()
+                && ink.borrow().generation == generation
+            {
+                let req = ink.borrow_mut().session.next_alternatives();
+                if let Some(req) = req {
+                    send(&ink, req);
+                }
+            }
+        });
         return;
     };
-    debug!("recognize {} strokes", req.strokes.len());
+    send(ink, req);
+}
+
+/// Sends one request, hands the answer to the session, and pumps again.
+fn send(ink: &SharedInk, req: RecognitionRequest) {
+    debug!(
+        "recognize {} strokes, {} candidates",
+        req.strokes.len(),
+        req.max_candidates
+    );
     changed(ink);
     let ink = ink.clone();
     glib::MainContext::default().spawn_local(async move {

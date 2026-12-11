@@ -53,7 +53,8 @@ pub async fn recognize(
         .collect();
     let mut options = HashMap::new();
     options.insert("format", zbus::Variant::from(STROKE_FORMAT_VERSION));
-    options.insert("max_candidates", zbus::Variant::from(5u32));
+    let max = u32::try_from(req.max_candidates).unwrap_or(u32::MAX);
+    options.insert("max_candidates", zbus::Variant::from(max));
     let call = proxy.recognize(strokes, options);
     let timeout = async {
         futures_timer(RECOGNIZE_TIMEOUT).await;

@@ -9,19 +9,35 @@
 //! but it is kept by stroke set, so undoing back to that ink shows it at
 //! once without asking the recognizer again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ink::{
     InkDocument, Point, RecognitionState, Recognized, RegionId, SingleExpression, Stroke, StrokeId,
     assemble,
 };
 
-/// One region to recognize: send `strokes`, then call
-/// [`InkSession::finish`] with `region` and the answer.
+/// One region to recognize: send `strokes`, asking for at most
+/// `max_candidates` answers, then call [`InkSession::finish`] with `region`
+/// and the answer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecognitionRequest {
     pub region: RegionId,
     pub strokes: Vec<Stroke>,
+    pub max_candidates: usize,
+}
+
+/// Candidates asked for in the second round
+/// ([`InkSession::next_alternatives`]). The first round asks for one: the
+/// recognizer finds a single answer fastest.
+pub const ALTERNATIVES: usize = 3;
+
+/// The request that is out.
+#[derive(Debug)]
+struct InFlight {
+    region: RegionId,
+    strokes: Vec<StrokeId>,
+    /// A second-round request, for alternatives to a shown answer.
+    alternatives: bool,
 }
 
 /// What the pad shows besides the ink.
@@ -55,8 +71,10 @@ pub struct InkSession {
     doc: InkDocument,
     /// The region whose request is out, if any. At most one: the
     /// recognizer works serially, so queuing more only delays the newest.
-    in_flight: Option<(RegionId, Vec<StrokeId>)>,
+    in_flight: Option<InFlight>,
     cache: HashMap<Vec<StrokeId>, Vec<Recognized>>,
+    /// Stroke sets whose alternatives were asked for (at most once each).
+    asked_alternatives: HashSet<Vec<StrokeId>>,
     /// Insertion order of `cache`, oldest first.
     cache_order: Vec<Vec<StrokeId>>,
     /// The last edit was an erasure the user made (a scribble, an eraser,
@@ -178,10 +196,49 @@ impl InkSession {
         let strokes: Vec<Stroke> = self.doc.region_strokes(id).into_iter().cloned().collect();
         let region = self.doc.region_mut(id)?;
         region.state = RecognitionState::Pending;
-        self.in_flight = Some((id, region.strokes.clone()));
+        self.in_flight = Some(InFlight {
+            region: id,
+            strokes: region.strokes.clone(),
+            alternatives: false,
+        });
         Some(RecognitionRequest {
             region: id,
             strokes,
+            max_candidates: 1,
+        })
+    }
+
+    /// The second round: a request for more candidates for a region that
+    /// shows its first answer. Their answers come after the ones shown, so
+    /// nothing the user may be about to pick moves. `None` while a request
+    /// is out, while any region still needs its first answer, and once
+    /// every region has been asked. Pads ask once the pen has rested a
+    /// while longer, so the next stroke's recognition is not held up.
+    pub fn next_alternatives(&mut self) -> Option<RecognitionRequest> {
+        if self.in_flight.is_some() || !self.doc.dirty_regions().is_empty() {
+            return None;
+        }
+        let (id, ids) = self
+            .doc
+            .blocks()
+            .iter()
+            .flat_map(|b| b.regions.iter())
+            .find(|r| {
+                matches!(r.state, RecognitionState::Done(_))
+                    && !self.asked_alternatives.contains(&r.strokes)
+            })
+            .map(|r| (r.id, r.strokes.clone()))?;
+        let strokes: Vec<Stroke> = self.doc.region_strokes(id).into_iter().cloned().collect();
+        self.asked_alternatives.insert(ids.clone());
+        self.in_flight = Some(InFlight {
+            region: id,
+            strokes: ids,
+            alternatives: true,
+        });
+        Some(RecognitionRequest {
+            region: id,
+            strokes,
+            max_candidates: ALTERNATIVES,
         })
     }
 
@@ -190,9 +247,29 @@ impl InkSession {
     /// with an error if the recognizer failed or timed out, or no further
     /// requests are issued.
     pub fn finish(&mut self, region: RegionId, result: Result<Vec<Recognized>, String>) {
-        let Some((id, strokes)) = self.in_flight.take_if(|(id, _)| *id == region) else {
+        let Some(InFlight {
+            region: id,
+            strokes,
+            alternatives,
+        }) = self.in_flight.take_if(|f| f.region == region)
+        else {
             return; // not the request that is out: ignore
         };
+        if alternatives {
+            // Failing to find more is not worth telling the user about.
+            if let Ok(more) = result {
+                if let Some(r) = self.doc.region_mut(id)
+                    && let RecognitionState::Done(shown) = &r.state
+                {
+                    r.state = RecognitionState::Done(merged(shown, &more));
+                }
+                if let Some(cached) = self.cache.get(&strokes) {
+                    let all = merged(cached, &more);
+                    self.remember(strokes, all);
+                }
+            }
+            return;
+        }
         if let Some(r) = self.doc.region_mut(id)
             && r.state == RecognitionState::Pending
         {
@@ -227,6 +304,7 @@ impl InkSession {
             if self.cache_order.len() > CACHE_LIMIT {
                 let oldest = self.cache_order.remove(0);
                 self.cache.remove(&oldest);
+                self.asked_alternatives.remove(&oldest);
             }
         }
     }
@@ -294,6 +372,17 @@ impl InkSession {
         self.erased = false;
         Some(text)
     }
+}
+
+/// `shown`, then the candidates of `more` it does not have yet.
+fn merged(shown: &[Recognized], more: &[Recognized]) -> Vec<Recognized> {
+    let mut all = shown.to_vec();
+    for m in more {
+        if !all.iter().any(|r| r.latex == m.latex) {
+            all.push(m.clone());
+        }
+    }
+    all
 }
 
 /// Whether the pad closes once a formula is inserted: always when it was

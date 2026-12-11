@@ -54,11 +54,14 @@ trait Backend: Send {
   pinned exactly. The backend wraps it behind a thin internal adapter, so
   dropping down to `ort-sys` (pre-generated C API bindings) stays
   possible.
-- **Decoding:** greedy, with the merged decoder's KV cache. Each step's
-  cache outputs move to the next step's inputs as ONNX Runtime values
-  without copies, and the encoder output and cross-attention cache are
-  passed by reference. Splitting out an internal `encode(image)` /
-  `step(cache, token)` interface is needed for beam search.
+- **Decoding:** with the merged decoder's KV cache; greedy decoding with
+  a draft for one candidate, beam search for more (see
+  [recognition.md](recognition.md)). Each run's cache outputs move to the
+  next run's inputs as ONNX Runtime values, and the encoder output and
+  cross-attention cache are passed by reference. The self-attention cache
+  is copied only to cut proposals that were wrong, or to reorder beams.
+  The search logic (`draft.rs`, `beam.rs`) takes the decoder as a closure,
+  so it is tested without a model.
 - **Log noise:** Debian's `libonnxruntime` links the shared `libonnx`, and
   both register the ONNX operator schemas, so loading a model prints a few
   hundred "Schema error" lines to standard error. They are harmless; the

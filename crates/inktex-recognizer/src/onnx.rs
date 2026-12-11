@@ -6,13 +6,15 @@
 use std::time::Instant;
 
 use inktex_core::render::GrayImage;
-use ndarray::{Array, Array2, Axis, IxDyn};
+use ndarray::{Array, Array2, Array4, Axis, IxDyn};
 use ort::ep::{self, ExecutionProvider};
 use ort::session::{Session, SessionInputValue, builder::GraphOptimizationLevel};
 use ort::value::{DynValue, Tensor};
 
 use crate::backend::{Backend, Candidate, Timings};
+use crate::beam::{self, Hypothesis};
 use crate::detok::Detokenizer;
+use crate::draft;
 use crate::manifest::{Architecture, Decoder, Files, Input, Model};
 use crate::{Error, preprocess};
 
@@ -32,7 +34,18 @@ pub struct OnnxBackend {
     past_names: Vec<String>,
     last: Timings,
     encoder_device: Device,
+    /// The tokens of the last answer: the draft for the next one, which is
+    /// usually the same ink with a little more.
+    previous: Vec<i64>,
+    /// The image of the last single-answer request and its encoding, for a
+    /// request for alternatives to that answer (the pad's second round).
+    encoded: Option<(Array4<f32>, DynValue)>,
 }
+
+/// The most beams: each one is a row of every decoder step, and holds its
+/// own copy of the cross-attention cache. Three already put the right
+/// answer among the candidates far more often than greedy decoding does.
+const MAX_BEAMS: usize = 3;
 
 /// Where a model part runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,17 +155,14 @@ impl OnnxBackend {
             past_names,
             last: Timings::default(),
             encoder_device,
+            previous: Vec::new(),
+            encoded: None,
         })
     }
 
-    /// Greedy decoding with the KV cache. Returns token ids (without the
-    /// start token) and the mean log-probability of the chosen tokens.
-    ///
-    /// The cache moves from each step's outputs to the next step's inputs
-    /// as ONNX Runtime values, without copies; the encoder output and the
-    /// cross-attention cache are passed by reference.
-    fn decode(&mut self, hidden: &DynValue) -> Result<(Vec<i64>, f64), Error> {
-        // The empty first-step cache: [batch, heads, 0, head_dim].
+    /// An empty cache for `rows` sequences: `[rows, heads, 0, head_dim]`
+    /// for every `past_key_values.*` input.
+    fn empty_cache(&self, rows: usize) -> Result<Vec<DynValue>, Error> {
         let mut past: Vec<DynValue> = Vec::with_capacity(self.past_names.len());
         for name in &self.past_names {
             let input = self
@@ -169,83 +179,179 @@ impl OnnxBackend {
                 .iter()
                 .enumerate()
                 .map(|(i, &d)| match i {
-                    0 => 1,
+                    0 => rows,
                     2 => 0,
                     _ => d.max(1) as usize,
                 })
                 .collect();
             past.push(Tensor::from_array(Array::<f32, _>::zeros(IxDyn(&shape)))?.into_dyn());
         }
-        let present_names: Vec<String> = self
+        Ok(past)
+    }
+
+    /// The decoder's `present.*` outputs, matching `past_names`, and which
+    /// of them are the encoder (cross-attention) cache: computed once, at
+    /// the first run; later runs return placeholders for it.
+    fn cache_outputs(&self) -> (Vec<String>, Vec<bool>) {
+        let present = self
             .past_names
             .iter()
             .map(|n| n.replacen("past_key_values", "present", 1))
             .collect();
-        // The encoder (cross-attention) cache is computed once, at step 0;
-        // later steps return placeholders for it.
-        let is_cross: Vec<bool> = self
+        let cross = self
             .past_names
             .iter()
             .map(|n| n.contains(".encoder."))
             .collect();
+        (present, cross)
+    }
 
-        let mut ids = Vec::new();
-        let mut token = self.decoding.start_token;
-        let mut logprob = 0.0f64;
-        for step in 0..self.decoding.max_tokens {
-            let input_ids =
-                Tensor::from_array(Array2::from_shape_vec((1, 1), vec![token]).expect("1x1"))?;
-            let use_cache =
-                Tensor::from_array(Array::from_shape_vec(IxDyn(&[1]), vec![step > 0]).expect("1"))?;
-            let mut inputs: Vec<(&str, SessionInputValue<'_>)> = vec![
-                ("input_ids", input_ids.into()),
-                ("encoder_hidden_states", hidden.view().into()),
-                ("use_cache_branch", use_cache.into()),
-            ];
-            for (name, value) in self.past_names.iter().zip(&past) {
-                inputs.push((name.as_str(), value.view().into()));
-            }
-            let mut out = self.decoder.run(inputs)?;
-            let (best, logp) = {
-                let logits = out["logits"].try_extract_array::<f32>()?;
-                let last = logits.index_axis(Axis(1), logits.shape()[1] - 1);
-                let (best, best_logit) = last
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .fold((0, f32::MIN), |b, (i, v)| if v > b.1 { (i, v) } else { b });
-                let lse = last
-                    .iter()
-                    .map(|&v| ((v - best_logit) as f64).exp())
-                    .sum::<f64>()
-                    .ln();
-                (best, -lse) // log p(best) = best - (best + lse)
-            };
-            logprob += logp;
-            let mut next = Vec::with_capacity(past.len());
-            for (i, name) in present_names.iter().enumerate() {
-                if is_cross[i] && step > 0 {
-                    next.push(None);
-                } else {
-                    next.push(Some(out.remove(name.as_str()).ok_or_else(|| {
-                        Error::new(format!("decoder has no output {name}"))
-                    })?));
+    /// Greedy decoding with the KV cache, checking `draft` on the way (see
+    /// [`draft`]). Proposals that turn out wrong are cut from the
+    /// self-attention cache before the next run.
+    fn decode_drafted(&mut self, hidden: &DynValue, draft: &[i64]) -> Result<Hypothesis, Error> {
+        let mut past = self.empty_cache(1)?;
+        let (present_names, is_cross) = self.cache_outputs();
+        let decoder = &mut self.decoder;
+        let past_names = &self.past_names;
+        let mut cached = 0usize;
+        let mut first = true;
+        draft::greedy(
+            self.decoding.max_tokens,
+            self.decoding.start_token,
+            self.decoding.end_token,
+            draft,
+            |keep: usize, feed: &[i64]| -> Result<Array2<f32>, Error> {
+                if keep < cached {
+                    for (slot, cross) in past.iter_mut().zip(&is_cross) {
+                        if !cross {
+                            let kept = slot
+                                .try_extract_array::<f32>()?
+                                .slice_axis(Axis(2), (0..keep).into())
+                                .to_owned();
+                            *slot = Tensor::from_array(kept)?.into_dyn();
+                        }
+                    }
                 }
-            }
-            drop(out);
-            for (slot, value) in past.iter_mut().zip(next) {
-                if let Some(v) = value {
-                    *slot = v;
+                let input_ids = Tensor::from_array(
+                    Array2::from_shape_vec((1, feed.len()), feed.to_vec()).expect("1 x n"),
+                )?;
+                let use_cache = Tensor::from_array(
+                    Array::from_shape_vec(IxDyn(&[1]), vec![!first]).expect("1"),
+                )?;
+                let mut inputs: Vec<(&str, SessionInputValue<'_>)> = vec![
+                    ("input_ids", input_ids.into()),
+                    ("encoder_hidden_states", hidden.view().into()),
+                    ("use_cache_branch", use_cache.into()),
+                ];
+                for (name, value) in past_names.iter().zip(&past) {
+                    inputs.push((name.as_str(), value.view().into()));
                 }
-            }
-            token = best as i64;
-            if token == self.decoding.end_token {
-                break;
-            }
-            ids.push(token);
-        }
-        let n = (ids.len() + 1) as f64;
-        Ok((ids, logprob / n))
+                let mut out = decoder.run(inputs)?;
+                let logits = out["logits"]
+                    .try_extract_array::<f32>()?
+                    .index_axis(Axis(0), 0)
+                    .into_dimensionality::<ndarray::Ix2>()
+                    .map_err(|e| Error::new(format!("logits: {e}")))?
+                    .to_owned();
+                for (i, name) in present_names.iter().enumerate() {
+                    if is_cross[i] && !first {
+                        continue;
+                    }
+                    past[i] = out
+                        .remove(name.as_str())
+                        .ok_or_else(|| Error::new(format!("decoder has no output {name}")))?;
+                }
+                cached = keep + feed.len();
+                first = false;
+                Ok(logits)
+            },
+        )
+    }
+
+    /// Beam search with the KV cache, the beams decoded as one batch.
+    /// Returns the hypotheses, best first.
+    ///
+    /// The cache moves from each step's outputs to the next step's inputs
+    /// as ONNX Runtime values; only the self-attention cache is copied,
+    /// when beams change places. The cross-attention cache is computed at
+    /// the first step from the encoder output repeated for every beam, so
+    /// its rows are identical and never reordered.
+    fn decode_beams(&mut self, hidden: &DynValue, width: usize) -> Result<Vec<Hypothesis>, Error> {
+        let width = width.max(1);
+        let mut past = self.empty_cache(width)?;
+        let (present_names, is_cross) = self.cache_outputs();
+        let hidden = {
+            let one = hidden.try_extract_array::<f32>()?;
+            let mut shape = one.shape().to_vec();
+            shape[0] = width;
+            Tensor::from_array(
+                one.broadcast(IxDyn(&shape))
+                    .ok_or_else(|| Error::new("encoder output has no batch axis"))?
+                    .to_owned(),
+            )?
+        };
+
+        let decoder = &mut self.decoder;
+        let mut step = 0usize;
+        beam::search(
+            width,
+            self.decoding.max_tokens,
+            self.decoding.start_token,
+            self.decoding.end_token,
+            |tokens: &[i64], parents: &[usize]| -> Result<Array2<f32>, Error> {
+                let moved = parents.iter().enumerate().any(|(i, &p)| i != p);
+                if moved {
+                    for (slot, cross) in past.iter_mut().zip(&is_cross) {
+                        if !cross {
+                            let rows = slot.try_extract_array::<f32>()?.select(Axis(0), parents);
+                            *slot = Tensor::from_array(rows)?.into_dyn();
+                        }
+                    }
+                }
+                let input_ids = Tensor::from_array(
+                    Array2::from_shape_vec((tokens.len(), 1), tokens.to_vec()).expect("n x 1"),
+                )?;
+                let use_cache = Tensor::from_array(
+                    Array::from_shape_vec(IxDyn(&[1]), vec![step > 0]).expect("1"),
+                )?;
+                let mut inputs: Vec<(&str, SessionInputValue<'_>)> = vec![
+                    ("input_ids", input_ids.into()),
+                    ("encoder_hidden_states", hidden.view().into()),
+                    ("use_cache_branch", use_cache.into()),
+                ];
+                for (name, value) in self.past_names.iter().zip(&past) {
+                    inputs.push((name.as_str(), value.view().into()));
+                }
+                let mut out = decoder.run(inputs)?;
+                let logits = {
+                    let logits = out["logits"].try_extract_array::<f32>()?;
+                    logits
+                        .index_axis(Axis(1), logits.shape()[1] - 1)
+                        .into_dimensionality::<ndarray::Ix2>()
+                        .map_err(|e| Error::new(format!("logits: {e}")))?
+                        .to_owned()
+                };
+                let mut next = Vec::with_capacity(past.len());
+                for (i, name) in present_names.iter().enumerate() {
+                    if is_cross[i] && step > 0 {
+                        next.push(None);
+                    } else {
+                        next.push(Some(out.remove(name.as_str()).ok_or_else(|| {
+                            Error::new(format!("decoder has no output {name}"))
+                        })?));
+                    }
+                }
+                drop(out);
+                for (slot, value) in past.iter_mut().zip(next) {
+                    if let Some(v) = value {
+                        *slot = v;
+                    }
+                }
+                step += 1;
+                Ok(logits)
+            },
+        )
     }
 }
 
@@ -262,37 +368,58 @@ impl Backend for OnnxBackend {
         Some(self.last)
     }
 
-    fn recognize(&mut self, image: &GrayImage, _max: usize) -> Result<Vec<Candidate>, Error> {
+    fn recognize(&mut self, image: &GrayImage, max: usize) -> Result<Vec<Candidate>, Error> {
         let t = Instant::now();
         let pixels = preprocess::to_tensor(image, &self.input);
         let preprocess = t.elapsed();
 
         let t = Instant::now();
-        let out = self
-            .encoder
-            .run(ort::inputs!["pixel_values" => Tensor::from_array(pixels)?])?;
-        let mut out = out;
-        let hidden = out
-            .remove("last_hidden_state")
-            .ok_or_else(|| Error::new("encoder has no output last_hidden_state"))?;
-        drop(out);
+        let hidden = match self.encoded.take() {
+            // Alternatives to the single answer just given for this image.
+            Some((p, hidden)) if max > 1 && p == pixels => hidden,
+            _ => {
+                let mut out = self
+                    .encoder
+                    .run(ort::inputs!["pixel_values" => Tensor::from_array(pixels.clone())?])?;
+                out.remove("last_hidden_state")
+                    .ok_or_else(|| Error::new("encoder has no output last_hidden_state"))?
+            }
+        };
         let encode = t.elapsed();
 
         let t = Instant::now();
-        let (ids, score) = self.decode(&hidden)?;
+        let found = if max <= 1 {
+            let draft = std::mem::take(&mut self.previous);
+            vec![self.decode_drafted(&hidden, &draft)?]
+        } else {
+            self.decode_beams(&hidden, max.min(MAX_BEAMS))?
+        };
+        if let Some(best) = found.first() {
+            self.previous.clone_from(&best.ids);
+        }
+        if max <= 1 {
+            self.encoded = Some((pixels, hidden));
+        }
         let decode = t.elapsed();
         self.last = Timings {
             preprocess,
             encode,
             decode,
-            tokens: ids.len(),
+            tokens: found.first().map_or(0, |h| h.ids.len()),
         };
-        let latex = crate::postprocess(&self.detok.decode(&ids));
-        Ok(if latex.is_empty() {
-            Vec::new()
-        } else {
-            vec![Candidate { latex, score }]
-        })
+        // Different tokens can spell the same LaTeX: keep the best of each.
+        let mut candidates: Vec<Candidate> = Vec::new();
+        for h in found {
+            let latex = crate::postprocess(&self.detok.decode(&h.ids));
+            if !latex.is_empty() && !candidates.iter().any(|c| c.latex == latex) {
+                candidates.push(Candidate {
+                    latex,
+                    score: h.score,
+                });
+            }
+        }
+        candidates.truncate(max);
+        Ok(candidates)
     }
 }
 

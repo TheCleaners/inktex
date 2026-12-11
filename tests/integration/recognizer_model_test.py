@@ -2,7 +2,8 @@
 """Recognition accuracy with a real model, on the ink in tests/data/ink.
 
 Every file there carries its expected LaTeX; `inktex-recognizer recognize`
-compares and fails on any mismatch.
+compares and fails on any mismatch, both for a single answer and as the
+best of three candidates.
 
 Skips (exit 77) when no model is installed: set INKTEX_TEST_MODEL to a model
 id or directory, or install one (tools/fetch-texteller.sh).
@@ -33,14 +34,20 @@ def main():
     files = sorted(glob.glob(os.path.join(ink, "*.json")))
     if not files:
         sys.exit(f"no ink files in {ink}")
-    result = subprocess.run([recognizer, "recognize", "--model", model, *files],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    sys.stdout.write(result.stdout)
-    if result.returncode != 0:
-        # The model's own log noise is long; show only our lines.
-        errors = [l for l in result.stderr.splitlines() if l.startswith("inktex-recognizer")]
-        print("\n".join(errors), file=sys.stderr)
-    sys.exit(result.returncode)
+    # One answer (greedy decoding, each file's answer the draft for the
+    # next), then three candidates (beam search): the pad's two rounds.
+    failed = 0
+    for n in ("1", "3"):
+        result = subprocess.run([recognizer, "recognize", "--model", model, "--max", n, *files],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        print(f"--max {n}")
+        sys.stdout.write(result.stdout)
+        if result.returncode != 0:
+            # The model's own log noise is long; show only our lines.
+            errors = [l for l in result.stderr.splitlines() if l.startswith("inktex-recognizer")]
+            print("\n".join(errors), file=sys.stderr)
+            failed = result.returncode
+    sys.exit(failed)
 
 
 if __name__ == "__main__":

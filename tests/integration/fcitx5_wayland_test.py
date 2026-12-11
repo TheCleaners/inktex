@@ -31,6 +31,7 @@ import ast
 import glob
 import json
 import os
+import re
 import select
 import subprocess
 import sys
@@ -392,8 +393,15 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     status = pad.until(lambda line: line.startswith("inktex-pad: status Ready"),
                        "candidates", timeout=30)
     checks.true("the drawn stroke is recognized", "\\\\stub{" in status)
+    checks.true("the first answer comes alone", "alternative" not in status)
     previews = pad.until(lambda line: line.startswith("inktex-pad: previews "), "the previews")
     checks.true("the candidates are shown with their previews", "\\\\stub{" in previews)
+    # With the pen at rest a while longer, alternatives follow the answer.
+    more = pad.until(lambda line: line.startswith("inktex-pad: status Ready")
+                     and "alternative" in line, "the alternatives", timeout=30)
+    shown = re.findall(r"\\\\stub\{(\w+)\}", more)
+    checks.eq("the answer stays first, the alternative after it",
+              [shown[0].isdigit(), shown[1:]], [True, ["alternative"]])
     # For looking at the pad: INKTEX_TEST_SCREENSHOT=out.png (sway; needs grim).
     shot = os.environ.get("INKTEX_TEST_SCREENSHOT")
     if shot and compositor == "sway":

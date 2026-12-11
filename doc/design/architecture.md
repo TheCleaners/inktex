@@ -150,11 +150,18 @@
 2. Each finished stroke goes into the pad's ink session. When the pen rests
    (350 ms), the core runs layout analysis (see
    [structured-input.md](structured-input.md)) and the pad sends the next
-   dirty region to the recognizer, one request at a time.
+   dirty region to the recognizer, one request at a time, asking for one
+   candidate.
 3. Results can arrive after the ink they describe has changed. A region id
    names a fixed set of strokes, so such a result is never shown; it is kept
    by stroke set (up to 64), and undoing back to that ink shows it at once.
-4. The candidates appear in the pad, best first, without duplicates.
+4. The candidates appear in the pad, best first, without duplicates. Once
+   every region has its answer and the pen has rested another 400 ms, the
+   pad asks for three candidates for each region, once per stroke set.
+   They are appended after the answer shown, so nothing moves under the
+   user's pen, and a failure there is not shown. Asking only after that
+   rest keeps the second round from holding up the next stroke's
+   recognition.
 5. A click hands the candidate to the frontend, which commits it to the
    focused input context. Without one, the frontend holds the text and
    commits it on the next focus-in (see the fallback in
@@ -174,7 +181,8 @@ org.inktex.Recognizer1          (bus name org.inktex.Recognizer,
       recognizes one region (layout analysis happens in the core)
       stroke  = array of points (x, y, t_ms, pressure); y grows downwards,
                 any unit; pressure -1 when unknown
-      options = format (u, STROKE_FORMAT_VERSION), max_candidates (u);
+      options = format (u, STROKE_FORMAT_VERSION), max_candidates (u,
+                default 5; 1 decodes greedily, the fastest);
                 later: block_kind, …; unknown keys are ignored
       returns (latex, score) pairs, best first; no ink gives no candidates
       errors: InvalidArgs for a newer stroke format, a mistyped option, a

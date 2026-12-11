@@ -129,6 +129,12 @@ The default is the number of cores, at most 8.
 .TP
 .BI \-\-max " n"
 Candidates to return per formula (default 5).
+One is the fastest: it decodes greedily, using the previous answer as a
+draft.
+More use beam search, with at most 3 beams, so at most 3 candidates
+come back.
+.B bench
+times what this asks for.
 .TP
 .B \-\-all
 For

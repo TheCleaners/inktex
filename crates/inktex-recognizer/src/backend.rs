@@ -73,7 +73,8 @@ pub fn test_knob(name: &str) -> Option<u64> {
 
 /// A deterministic backend for tests: it reports the image's size and how
 /// much of it is ink, as `\stub{W}{H}{INK}`, so tests can check that the
-/// right region arrived.
+/// right region arrived. Asked for more than one candidate, it adds
+/// `\stub{alternative}`.
 #[derive(Debug, Default)]
 pub struct StubBackend;
 
@@ -82,15 +83,22 @@ impl Backend for StubBackend {
         "stub"
     }
 
-    fn recognize(&mut self, image: &GrayImage, _max: usize) -> Result<Vec<Candidate>, Error> {
+    fn recognize(&mut self, image: &GrayImage, max: usize) -> Result<Vec<Candidate>, Error> {
         // Tests slow the stub down to keep a request in flight.
         if let Some(ms) = test_knob("INKTEX_TEST_STUB_DELAY_MS") {
             std::thread::sleep(std::time::Duration::from_millis(ms));
         }
         let ink = image.pixels.iter().filter(|&&p| p < 128).count();
-        Ok(vec![Candidate {
+        let mut found = vec![Candidate {
             latex: format!("\\stub{{{}}}{{{}}}{{{ink}}}", image.width, image.height),
             score: 1.0,
-        }])
+        }];
+        if max > 1 {
+            found.push(Candidate {
+                latex: "\\stub{alternative}".into(),
+                score: 0.5,
+            });
+        }
+        Ok(found)
     }
 }

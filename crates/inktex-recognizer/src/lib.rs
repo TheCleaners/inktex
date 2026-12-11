@@ -4,7 +4,9 @@
 //! ever sees single regions (see `doc/design/structured-input.md`).
 
 pub mod backend;
+pub mod beam;
 pub mod detok;
+pub mod draft;
 pub mod eval;
 pub mod manifest;
 #[cfg(feature = "onnxruntime")]
