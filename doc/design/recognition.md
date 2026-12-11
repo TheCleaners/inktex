@@ -112,6 +112,14 @@ installs it with its manifest.
   form decides how a formula is wrapped.
 - **Candidates:** greedy decoding gives one candidate, scored by the mean
   log-probability of its tokens. More candidates need beam search.
+- **Accuracy on MathWriting's test set** (7,644 handwritten formulas,
+  converted with `tools/inkml-to-ink.py`, int8, `inktex-recognizer eval`):
+  17.7% exact, 50.5% after normalizing, token error rate 10.0%. About 240
+  of the remaining misses differ only in notation (braces, `\mathrm`, dot
+  styles); the rest are misreadings. TexTeller trained on this test set, so
+  this overstates it on unseen handwriting; it is a baseline for comparing
+  rendering settings and models. Its exact-match rate is held down by the
+  labels' style (MathWriting's normalized LaTeX) more than by reading.
 - **Cost on the CPU** (8 threads, a formula of about 30 tokens):
 
   | Weights | Size | Encode | Decode per token | Total | Load |
