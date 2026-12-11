@@ -8,6 +8,11 @@
 //
 // `inktex-pad` asks for the pad through org.inktex.Shell1.Show, so the same
 // command opens it on every desktop.
+//
+// A chosen formula goes to the InkTeX IBus engine when it is the input
+// source. Otherwise the extension inserts it through the shell's own input
+// method, as the on-screen keyboard does, so the pad works whatever the
+// input source; with no text field to take it, it goes to the clipboard.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -149,7 +154,8 @@ class Pad {
             Gio.DBus.session.signal_unsubscribe(this._signal);
             this._signal = 0;
         }
-        // The ink goes with the pad: the next one starts empty.
+        // The ink goes with the pad: the next one starts empty. With no
+        // callback, the call asks for no answer.
         Gio.DBus.session.call(INK_NAME, INK_PATH, INK_IFACE, 'Close', null, null,
             Gio.DBusCallFlags.NO_AUTO_START, -1, null, null);
         this._current = null;
@@ -208,10 +214,16 @@ class Pad {
         try {
             const reply = await callInk('Choose', new GLib.Variant('(u)', [index]), '(sb)');
             const [text, committed] = reply.deepUnpack();
-            if (text && !committed) {
-                St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
-                this._status.text = `Copied ${text} to the clipboard: no input method took it`;
+            if (!text || committed)
+                return;
+            // Not taken by the engine: insert it through the shell.
+            if (Main.inputMethod.currentFocus) {
+                Main.inputMethod.commit(text);
+                debug(`inserted ${text} through the shell`);
+                return;
             }
+            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
+            this._status.text = `Copied ${text} to the clipboard: no text field took it`;
         } catch (e) {
             this._failed(e);
         }

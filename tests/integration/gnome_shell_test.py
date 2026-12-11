@@ -127,7 +127,7 @@ def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
     ibus_bin, pad_bin, recognizer = (os.path.abspath(a) for a in sys.argv[1:4])
-    inktest.require("gnome-shell", "ibus-daemon", "dbus-daemon", "dbus-send")
+    inktest.require("gnome-shell", "ibus-daemon", "dbus-daemon", "dbus-send", "gsettings")
     try:
         import gi
         gi.require_version("Gtk", "4.0")
@@ -137,7 +137,7 @@ def main():
 
     work = inktest.isolate()
     logs = {name: os.path.join(work, f"{name}.log")
-            for name in ("shell", "ibus", "probe", "pad", "ink", "recognizer")}
+            for name in ("shell", "ibus", "probe", "pad", "ink", "recognizer", "bus")}
     for path in logs.values():
         open(path, "a").close()
     inktest.show_logs_on_failure(*logs.values())
@@ -157,7 +157,7 @@ def main():
     for var in ("WAYLAND_DISPLAY", "DISPLAY", "GTK_IM_MODULE", "QT_IM_MODULE",
                 "XMODIFIERS", "IBUS_ADDRESS"):
         os.environ.pop(var, None)
-    inktest.private_session_bus(work, service_dirs=[services])
+    inktest.private_session_bus(work, service_dirs=[services], log=logs["bus"])
     # gnome-shell needs a system bus to start; a private one, with nothing on it.
     system_conf = os.path.join(work, "system.conf")
     with open(os.path.join(work, "session.conf")) as f:
@@ -176,6 +176,11 @@ def main():
     with open(os.path.join(components, "inktex.xml"), "w") as f:
         f.write(xml.replace("@INKTEX_IBUS_EXEC@", ibus_bin)
                 .replace("@PROJECT_VERSION@", "0"))
+    # IBus's own keyboard engines, which the shell selects for a plain
+    # layout, when installed.
+    simple = "/usr/share/ibus/component/simple.xml"
+    if os.path.exists(simple):
+        shutil.copy(simple, components)
     os.environ["IBUS_ADDRESS"] = f"unix:path={work}/run/ibus"
     os.environ["IBUS_COMPONENT_PATH"] = components
     # --verbose: engines' output reaches the log.
@@ -278,13 +283,24 @@ def main():
     probe.until(text_is(before + "z"), "typing with the pad open")
     checks.eq("the pad leaves the keyboard with the application", last_text(), before + "z")
 
-    # One stroke, a diagonal across the middle of the canvas.
-    keys.move(x + w // 4, y + h // 4)
-    keys.button(True)
-    for i in range(1, 11):
-        keys.move(x + w // 4 + i * w // 20, y + h // 4 + i * h // 20)
-    keys.button(False)
-    inktest.wait_for(lambda: log_lines("shell", "inktex-shell: stroke "), what="the stroke")
+    def draw_stroke():
+        """One stroke, a diagonal across the middle of the canvas."""
+        drawn = len(log_lines("shell", "inktex-shell: stroke "))
+        keys.move(x + w // 4, y + h // 4)
+        keys.button(True)
+        for i in range(1, 11):
+            keys.move(x + w // 4 + i * w // 20, y + h // 4 + i * h // 20)
+        keys.button(False)
+        inktest.wait_for(lambda: len(log_lines("shell", "inktex-shell: stroke ")) > drawn,
+                         what="the stroke")
+
+    def click(name):
+        bx, by, bw, bh = geometry(name)
+        keys.move(bx + bw // 2, by + bh // 2)
+        keys.button(True)
+        keys.button(False)
+
+    draw_stroke()
     inktest.wait_for(lambda: log_lines("shell", "inktex-shell: status ready"),
                      timeout=30, what="candidates")
     checks.true("the drawn stroke is recognized",
@@ -294,11 +310,8 @@ def main():
     # is on (its directory exists): the formula is saved as an ink file.
     recorded = os.path.join(os.environ["XDG_DATA_HOME"], "inktex", "recorded")
     os.makedirs(recorded)
-    bx, by, bw, bh = geometry("candidate0")
     before = last_text()
-    keys.move(bx + bw // 2, by + bh // 2)
-    keys.button(True)
-    keys.button(False)
+    click("candidate0")
     committed = before + "\\stub{"
     probe.until(lambda line: line.startswith("TEXT ")
                 and ast.literal_eval(line[5:]).startswith(committed),
@@ -319,6 +332,38 @@ def main():
     keys.type("q")
     probe.until(text_is(after + "q"), "typing after the commit")
     checks.eq("the entry keeps the keyboard after a commit", last_text(), after + "q")
+
+    # InkTeX taken out of the input sources, leaving a plain layout: the
+    # engine no longer takes the formula, and the extension inserts it
+    # through the shell. The shell sees the settings file change.
+    subprocess.run(["gsettings", "set", "org.gnome.desktop.input-sources", "sources",
+                    "[('xkb', 'us')]"], check=True, timeout=10)
+    time.sleep(0.5)
+    before = last_text()
+    keys.type("\\")
+    probe.until(text_is(before + "\\"), "a backslash typed with the US layout")
+    checks.eq("a plain layout leaves the InkTeX engine", last_text(), before + "\\")
+    draw_stroke()
+    inktest.wait_for(lambda: len(log_lines("shell", "inktex-shell: status ready")) >= 2,
+                     timeout=30, what="candidates for the second stroke")
+    before = last_text()
+    click("candidate0")
+    probe.until(lambda line: line.startswith("TEXT ")
+                and ast.literal_eval(line[5:]).startswith(before + "\\stub{"),
+                "the candidate inserted through the shell")
+    checks.true("with another input source the pad inserts through the shell",
+                last_text().startswith(before + "\\stub{")
+                and log_has("shell", "inktex-shell: inserted"))
+
+    # Hiding the pad closes the ink service without asking for an answer:
+    # the bus rejects none.
+    hidden = subprocess.run(["dbus-send", "--session", "--print-reply",
+                             "--dest=org.inktex.Shell", "/org/inktex/Shell1",
+                             "org.inktex.Shell1.Hide"], capture_output=True, timeout=10)
+    inktest.wait_for(lambda: log_has("ink", "closed"), what="the ink service closing")
+    time.sleep(0.2)
+    checks.true("hiding the pad closes the ink service, and the bus rejects nothing",
+                hidden.returncode == 0 and not log_has("bus", "Rejected"))
 
     keys.close()
     checks.exit()

@@ -131,7 +131,7 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
             .is_some_and(|i| i == "org.freedesktop.DBus.Peer")
             && member == "Ping"
         {
-            let _ = conn.reply(&header, &()).await;
+            let _ = reply(conn, &header, &()).await;
         } else {
             let _ = conn
                 .reply_error(
@@ -144,7 +144,7 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
         return Flow::Continue;
     }
     let body = msg.body();
-    let reply = match member.as_str() {
+    let answered = match member.as_str() {
         "AddStroke" => match body.deserialize::<StrokePoints>() {
             Ok(points) => {
                 let points = points
@@ -156,19 +156,19 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
                     })
                     .collect();
                 ink::add_stroke(ink, points);
-                conn.reply(&header, &()).await
+                reply(conn, &header, &()).await
             }
             Err(e) => invalid(conn, &header, e).await,
         },
         "Undo" => {
             ink::undo(ink);
-            conn.reply(&header, &()).await
+            reply(conn, &header, &()).await
         }
         "Clear" => {
             ink::clear(ink);
-            conn.reply(&header, &()).await
+            reply(conn, &header, &()).await
         }
-        "GetState" => conn.reply(&header, &ink::state(ink)).await,
+        "GetState" => reply(conn, &header, &ink::state(ink)).await,
         "Choose" => match body.deserialize::<u32>() {
             // The commit takes a round trip to the frontend: answer when
             // it is done, without holding up other calls.
@@ -179,14 +179,14 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
                         Some((text, sent)) => (text, sent.is_ok()),
                         None => (String::new(), false),
                     };
-                    let _ = conn.reply(&msg.header(), &answer).await;
+                    let _ = reply(&conn, &msg.header(), &answer).await;
                 });
                 Ok(())
             }
             Err(e) => invalid(conn, &header, e).await,
         },
         "Close" => {
-            let _ = conn.reply(&header, &()).await;
+            let _ = reply(conn, &header, &()).await;
             return Flow::Close;
         }
         _ => {
@@ -198,10 +198,31 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
             .await
         }
     };
-    if let Err(e) = reply {
+    if let Err(e) = answered {
         debug!("cannot reply to {member}: {e}");
     }
     Flow::Continue
+}
+
+/// Answers a call, unless the caller asked for no answer: the bus would
+/// reject it.
+async fn reply(
+    conn: &Connection,
+    header: &zbus::message::Header<'_>,
+    body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+) -> zbus::Result<()> {
+    if wants_reply(header) {
+        conn.reply(header, body).await
+    } else {
+        Ok(())
+    }
+}
+
+fn wants_reply(header: &zbus::message::Header<'_>) -> bool {
+    !header
+        .primary()
+        .flags()
+        .contains(zbus::message::Flags::NO_REPLY_EXPECTED)
 }
 
 async fn invalid(
@@ -209,6 +230,9 @@ async fn invalid(
     header: &zbus::message::Header<'_>,
     e: impl std::fmt::Display,
 ) -> zbus::Result<()> {
+    if !wants_reply(header) {
+        return Ok(());
+    }
     conn.reply_error(
         header,
         "org.freedesktop.DBus.Error.InvalidArgs",

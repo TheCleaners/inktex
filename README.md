@@ -65,9 +65,10 @@ from a text field, draw, and click a candidate. Bind it to a shortcut to
 open it from anywhere. To collect your handwriting as test data, create
 `~/.local/share/inktex/recorded/`: the pad saves each formula you pick
 there (see `inktex-pad(1)`). On GNOME, install InkTeX (GNOME lists only
-installed IBus engines), add InkTeX under Settings, Keyboard, Input
-Sources, enable the extension with
+installed IBus engines), enable the extension with
 `gnome-extensions enable inktex@thecleaners.github.io`, and log in again.
+The pad then works with any input source; for TeX mode, add InkTeX under
+Settings, Keyboard, Input Sources.
 
 To try recognition, fetch the TexTeller model (about 1.3 GB, Apache-2.0)
 and recognize the sample ink:

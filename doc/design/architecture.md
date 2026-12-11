@@ -179,9 +179,11 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
   Choose(u index) -> (s text, b committed)
       takes candidate index and commits it through org.inktex.Frontend1;
       committed is false when no frontend took it (the extension then
-      copies text to the clipboard)
+      inserts text through the shell's input method, or copies it to the
+      clipboard)
   GetState() -> (s status, s message, as candidates, aa(dd) strokes)
   Close()                       the pad closed: the ink goes, the service exits
+                                (called without asking for an answer)
   signal Changed(s status, s message, as candidates, aa(dd) strokes)
       status is empty, recognizing, ready or failed (message says why)
 

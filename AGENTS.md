@@ -125,8 +125,9 @@ ibus engine inktex            # select it; switch back with your usual engine
   it only to dereference handles crossing the boundary.
 - **C++:** C++20 or newer (`CMAKE_CXX_STANDARD 20`, no extensions).
 - **JavaScript:** only the GNOME Shell extension, as GJS ES modules. It
-  draws and makes D-Bus calls; the ink and every decision stay in
-  `inktex-pad --shell`. `shell-version` in its `metadata.json` lists only
+  draws, makes D-Bus calls, and inserts what the IBus engine did not take
+  through the shell's input method; the ink and every other decision stay
+  in `inktex-pad --shell`. `shell-version` in its `metadata.json` lists only
   versions the `gnome_shell` test has run on.
 - **Dependencies:** prefer crates Debian already packages, with version
   floors no higher than Debian's (see `doc/design/packaging.md`). Anything

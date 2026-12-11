@@ -41,9 +41,13 @@ brings the ink back).
 When no text field has the keyboard, the input method inserts it as soon
 as the last one used gets the keyboard back.
 .PP
-When no input method is there to take it (InkTeX is not the active input
-method, or the framework does not support the pad yet), the candidate is
-copied to the clipboard instead, and the pad says so.
+On GNOME, when InkTeX is not the active input source, the pad inserts the
+candidate through GNOME Shell's own input method, as the on\-screen
+keyboard does, so it works whatever the input source.
+Elsewhere, when no input method is there to take it (InkTeX is not the
+active input method, or the framework does not support the pad yet), or
+on GNOME when no text field has the keyboard, the candidate is copied to
+the clipboard instead, and the pad says so.
 .SS Recording
 While the directory
 .I $XDG_DATA_HOME/inktex/recorded/

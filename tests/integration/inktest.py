@@ -95,26 +95,30 @@ _BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Confi
   <type>session</type>
   <listen>unix:dir={dir}</listen>
 {servicedirs}  <auth>EXTERNAL</auth>
+  <!-- The standard session bus policy: among other things, replies nobody
+       asked for are rejected, and logged. -->
   <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
+    <allow send_destination="*"/>
+    <allow receive_sender="*"/>
     <allow own="*"/>
   </policy>
 </busconfig>
 """
 
 
-def private_session_bus(work, service_dirs=()):
+def private_session_bus(work, service_dirs=(), log=None):
     """Starts a private session bus and makes it this process's session bus.
 
-    D-Bus activation finds services only in `service_dirs`."""
+    D-Bus activation finds services only in `service_dirs`. The bus's own
+    messages (for example rejected replies) go to the file `log`, if given."""
     require("dbus-daemon")
     conf = os.path.join(work, "session.conf")
     dirs = "".join(f"  <servicedir>{d}</servicedir>\n" for d in service_dirs)
     with open(conf, "w") as f:
         f.write(_BUS_CONFIG.format(dir=os.environ["XDG_RUNTIME_DIR"], servicedirs=dirs))
     bus = start(["dbus-daemon", f"--config-file={conf}", "--nofork", "--print-address=1"],
-                stdout=subprocess.PIPE, text=True)
+                stdout=subprocess.PIPE, text=True,
+                stderr=open(log, "a") if log else None)
     address = bus.stdout.readline().strip()
     if not address:
         raise RuntimeError("dbus-daemon printed no address")

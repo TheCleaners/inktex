@@ -75,6 +75,12 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
     D-Bus activated), which holds the ink session, recognizes, and commits
     the chosen candidate through the IBus engine. The engine does the
     commit, which also reaches XWayland and IM-module clients.
+  - When the engine does not take the candidate (InkTeX is not the input
+    source), inserts it through the shell's input method
+    (`Main.inputMethod.commit`), as the on-screen keyboard does with a
+    plain layout. That reaches Wayland clients using text-input, whatever
+    the input source; with no such client focused, the candidate goes to
+    the clipboard.
   - Serves `org.inktex.Shell1` so that `inktex-pad` shows it.
 - **Focus on GNOME is one input context:** gnome-shell is IBus's only
   client and talks to it through a single input context for all
@@ -88,8 +94,8 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   - The extension API changes with GNOME releases, so the extension needs
     maintenance for each supported GNOME version.
   - Publishing on extensions.gnome.org requires review.
-- **Keep the extension small:** canvas, candidate strip and D-Bus calls
-  only. No recognition logic lives in it, and it keeps no strokes of its
+- **Keep the extension small:** canvas, candidate strip, D-Bus calls and
+  the shell insertion fallback only. No recognition logic lives in it, and it keeps no strokes of its
   own beyond the one being drawn.
 - **Supported versions:** the extension declares the GNOME Shell versions
   the `gnome_shell` test has run on (51).
