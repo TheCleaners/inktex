@@ -258,18 +258,18 @@ def main():
     session.show_pad(gtk_env)
     inktest.wait_for(lambda: count("ink", "ready shell") > started, what="the ink service")
     session.draw_stroke()
-    inktest.wait_for(lambda: log_has("shell", "undo shortcut <Control>z held"),
+    inktest.wait_for(lambda: log_has("shell", "key <Control>z held: undo"),
                      what="the undo shortcut held")
     probe.settle()
     before = last_text()
     undos = count("ink", "inktex-pad: undo")
     keys.ctrl("z")
     inktest.wait_for(lambda: count("ink", "inktex-pad: undo") > undos, what="the stroke undone")
-    inktest.wait_for(lambda: log_has("shell", "undo shortcut released"),
+    inktest.wait_for(lambda: log_has("shell", "key <Control>z released"),
                      what="the shortcut released with the pad empty")
     probe.settle()
     checks.true("with ink on the pad, Ctrl+Z undoes a stroke, not the application's text",
-                log_has("shell", "undo by shortcut") and last_text() == before)
+                log_has("shell", "undo by key <Control>z") and last_text() == before)
     probe.forget()
     keys.ctrl("z")
     probe.until(lambda line: line.startswith("TEXT "), "the application's undo")
@@ -324,6 +324,53 @@ def main():
     keys.type("w")
     probe.until(text_is(before + "3+22iw"), "typing after the correction")
     checks.eq("the application has the keyboard again", last_text(), before + "3+22iw")
+
+    # While candidates are shown, each is numbered and its digit inserts
+    # it; pinned, Escape is left to the application.
+    numbered = count("shell", 'inktex-shell: keys ["1","2"]')
+    held = count("shell", "key 2 held: choose 1")
+    escapes = count("shell", "key Escape held")
+    released = count("shell", "key 2 released")
+    session.draw_stroke()
+    inktest.wait_for(lambda: count("shell", 'inktex-shell: keys ["1","2"]') > numbered,
+                     timeout=30, what="the numbered candidates")
+    inktest.wait_for(lambda: count("shell", "key 2 held: choose 1") > held, what="2 held")
+    checks.true("pinned, the pad leaves Escape to the application",
+                count("shell", "key Escape held") == escapes)
+    probe.settle()
+    before = last_text()
+    keys.type("2")
+    probe.until(text_is(before + "\\stub{alternative}"), "the second candidate inserted")
+    checks.true("2 inserts the second candidate",
+                last_text() == before + "\\stub{alternative}"
+                and log_has("shell", "choose 1 by key 2"))
+    inktest.wait_for(lambda: count("shell", "key 2 released") > released,
+                     what="the keys released")
+    keys.type("2")
+    probe.until(text_is(before + "\\stub{alternative}2"), "a 2 typed")
+    checks.eq("with no candidates, 2 goes to the application",
+              last_text(), before + "\\stub{alternative}2")
+
+    # Not pinned, the open pad holds Escape, and Escape closes it without
+    # the application seeing the key.
+    session.click("pin")
+    inktest.wait_for(lambda: pad_state().get("pinned") is False, what="the pin off")
+    inktest.wait_for(lambda: count("shell", "key Escape held: close") > escapes,
+                     what="Escape held")
+    hidden = count("shell", "inktex-shell: hidden")
+    released = count("shell", "key Escape released")
+    probe.settle()
+    before = last_text()
+    keys.key_code(uskeys.NAMED_KEYS["Escape"])
+    inktest.wait_for(lambda: count("shell", "inktex-shell: hidden") > hidden,
+                     what="Escape closing the pad")
+    probe.settle()
+    checks.true("Escape closes the pad, and the application does not see it",
+                log_has("shell", "close by key Escape") and last_text() == before)
+    inktest.wait_for(lambda: count("shell", "key Escape released") > released,
+                     what="Escape released")
+    checks.true("the closed pad holds no keys",
+                count("shell", "key Escape released") > released)
 
     if os.path.exists(gnomesession.PREFS_HOST):
         started = os.path.join(work, "settings-started")

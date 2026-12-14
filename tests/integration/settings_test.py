@@ -111,9 +111,14 @@ def main():
     checks.true("the next key pressed becomes the undo shortcut",
                 'undo_shortcut = "<Control>y"' in saved())
 
-    # Then (past the button for no shortcut) the scribble switch.
+    # Then (past the button for no shortcut) the switch for the keys that
+    # pick candidates, and the scribble switch.
     for _ in range(2):
         keys.key("Tab")
+    keys.key("space")
+    inktest.wait_for(lambda: "pick_keys = false" in saved(), what="the pick keys turned off")
+    checks.true("the keys switch turns picking with keys off", "pick_keys = false" in saved())
+    keys.key("Tab")
     keys.key("space")
     inktest.wait_for(lambda: "scribble_erases = false" in saved(),
                      what="scribbling turned off")

@@ -259,6 +259,13 @@ fn build(app: &gtk::Application) {
     );
     row(
         &pad,
+        "Keys pick candidates",
+        "While the pad shows candidates, 1 to 9 insert one and Enter the first; \
+         Escape closes the pad unless it is pinned",
+        &switch(config.pad.pick_keys, &state, |c, on| c.pad.pick_keys = on),
+    );
+    row(
+        &pad,
         "Scribble to erase",
         "Scribbling back and forth over ink erases it",
         &switch(config.pad.scribble_erases, &state, |c, on| {

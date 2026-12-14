@@ -1,11 +1,10 @@
-//! The window pad's undo shortcut. The application keeps the keyboard, so
-//! the input method sees the keys: while the pad has ink it claims the
-//! shortcut from the frontend (`org.inktex.Frontend1.Claim`), which takes
-//! the key from the application and signals it (`ShortcutPressed`). It
-//! keeps it after an erasure that emptied the pad, so the key brings the
-//! ink back; otherwise, with an empty pad, the claim is released and the
-//! application gets the key (`ink::undo_key`). The GNOME Shell extension
-//! holds the key itself (`Ink1.UndoKey`).
+//! The window pad's keys: the undo shortcut, and the keys that pick
+//! candidates and close the pad (`inktex_core::padkeys` says which, when).
+//! The application keeps the keyboard, so the input method sees the keys:
+//! the pad claims them from the frontend (`org.inktex.Frontend1.Claim`),
+//! which takes them from the application and signals each press
+//! (`ShortcutPressed`). Keys the pad does not hold go to the application.
+//! The GNOME Shell extension holds the keys itself (`Ink1.Keys`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,7 +13,7 @@ use gtk4::glib;
 use zbus::Connection;
 use zbus::message::Type;
 
-use crate::ink::{self, SharedInk};
+use inktex_core::padkeys::Action;
 
 const FRONTEND: &str = "org.inktex.Frontend";
 const FRONTEND_PATH: &str = "/org/inktex/Frontend1";
@@ -23,23 +22,27 @@ const FRONTEND_INTERFACE: &str = "org.inktex.Frontend1";
 #[derive(Default)]
 struct State {
     conn: Option<Connection>,
-    /// The shortcut claimed now, if any.
-    claimed: Option<String>,
+    /// The keys claimed now, and what each does.
+    claimed: Vec<(String, Action)>,
 }
 
 #[derive(Clone, Default)]
 pub struct Claims(Rc<RefCell<State>>);
 
 impl Claims {
-    /// Connects, and undoes a stroke whenever the claimed shortcut comes.
-    pub fn start(ink: &SharedInk) -> Claims {
-        let claims = Claims::default();
-        let (this, ink) = (claims.clone(), Rc::downgrade(ink));
+    /// Connects, and runs `on_key` with the action of each claimed key
+    /// pressed. `wanted` gives the keys to claim once connected.
+    pub fn start(
+        &self,
+        wanted: impl Fn() -> Vec<(String, Action)> + 'static,
+        on_key: impl Fn(Action) + 'static,
+    ) {
+        let this = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let conn = match Connection::session().await {
                 Ok(c) => c,
                 Err(e) => {
-                    debug!("no undo shortcut: {e}");
+                    debug!("no keys: {e}");
                     return;
                 }
             };
@@ -56,14 +59,12 @@ impl Claims {
                 )
                 .await;
             if let Err(e) = added {
-                debug!("no undo shortcut: {e}");
+                debug!("no keys: {e}");
                 return;
             }
             let mut stream = zbus::MessageStream::from(&conn);
             this.0.borrow_mut().conn = Some(conn);
-            if let Some(ink) = ink.upgrade() {
-                this.sync(&ink);
-            }
+            this.sync(wanted());
             while let Some(msg) = std::future::poll_fn(|cx| {
                 futures_core::Stream::poll_next(std::pin::Pin::new(&mut stream), cx)
             })
@@ -79,21 +80,24 @@ impl Claims {
                 let Ok(shortcut) = msg.body().deserialize::<String>() else {
                     continue;
                 };
-                let claimed = this.0.borrow().claimed.clone();
-                if claimed.as_deref() == Some(shortcut.as_str()) {
-                    let Some(ink) = ink.upgrade() else { break };
-                    debug!("undo by shortcut");
-                    ink::undo(&ink);
+                let action = this
+                    .0
+                    .borrow()
+                    .claimed
+                    .iter()
+                    .find(|(k, _)| *k == shortcut)
+                    .map(|&(_, a)| a);
+                if let Some(action) = action {
+                    debug!("{} by key {shortcut}", action.name());
+                    on_key(action);
                 }
             }
         });
-        claims
     }
 
-    /// Claims the undo shortcut while the pad has ink, and releases it when
-    /// it has none.
-    pub fn sync(&self, ink: &SharedInk) {
-        let wanted = crate::ink::undo_key(ink);
+    /// Claims these keys, releasing those claimed before; none releases
+    /// them all.
+    pub fn sync(&self, wanted: Vec<(String, Action)>) {
         let conn = {
             let mut state = self.0.borrow_mut();
             if state.claimed == wanted {
@@ -106,7 +110,7 @@ impl Claims {
             conn
         };
         glib::MainContext::default().spawn_local(async move {
-            let shortcuts: Vec<String> = wanted.iter().cloned().collect();
+            let shortcuts: Vec<String> = wanted.into_iter().map(|(k, _)| k).collect();
             let sent = conn
                 .call_method(
                     Some(FRONTEND),

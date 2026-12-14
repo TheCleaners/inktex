@@ -204,8 +204,9 @@ org.inktex.Frontend1            (bus name org.inktex.Frontend, object
       application: the frontend keeps them from every input context,
       whichever input method is active, and signals them. Replaces what
       the caller claimed before; none releases them; they are released
-      too when the caller leaves the bus. The window pad claims its undo
-      shortcut while it has ink.
+      too when the caller leaves the bus. The window pad claims the keys
+      inktex-core's padkeys gives: its undo shortcut while it has ink, the
+      keys that pick candidates, Escape.
       errors: org.inktex.Frontend1.Error.InvalidShortcut
   signal ShortcutPressed(s shortcut)
       a claimed shortcut was pressed (as the caller wrote it)
@@ -241,13 +242,20 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
       and the candidate as recognized. Nothing happens for an empty text
   Once()                        the pad was opened for one formula
                                 (inktex-pad --once)
+  GetKeys() -> (a(ss) keys)
+  signal Keys(a(ss) keys)
+      the keys the extension holds now, each an accelerator with its
+      action (inktex-core's padkeys): `undo` (the undo shortcut, while the
+      pad has ink or after an erasure that emptied it), `choose N` (1 to 9
+      and Return, while candidates are shown), `close` (Escape, while the
+      pad is not pinned). Pressed, the extension calls Undo, inserts
+      candidate N as a click does, or closes the pad; it holds none while
+      a candidate is being corrected. Sent with each Changed, and when the
+      pin changes
   GetUndoKey() -> (s shortcut)
   signal UndoKey(s shortcut)
-      the shortcut the extension holds now (the setting, `<Control>z`), or
-      empty: held while the pad has ink, and after an erasure that emptied
-      it, but not once it was cleared for an insert (inktex-core's
-      wants_undo_key); pressed, the extension calls Undo. Sent with each
-      Changed
+      the undo shortcut alone, or empty, for an extension from before Keys;
+      sent with each Changed
   GetPinned() -> (b pinned)
   SetPinned(b pinned)           remembered in pad.json with the placement
   GetState() -> (s status, s message, as candidates, aa(dd) strokes)

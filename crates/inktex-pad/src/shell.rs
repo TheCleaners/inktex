@@ -98,6 +98,7 @@ async fn run() -> Result<(), String> {
             let state = ink::state(&ink);
             debug!("status {} candidates {:?}", state.0, state.2);
             let undo_key = ink::undo_key(&ink).unwrap_or_default();
+            let keys = shell_keys(&ink);
             let conn = conn.clone();
             glib::MainContext::default().spawn_local(async move {
                 let sent = conn
@@ -106,6 +107,13 @@ async fn run() -> Result<(), String> {
                 let sent = match sent {
                     Ok(()) => {
                         conn.emit_signal(None::<()>, OBJECT_PATH, INTERFACE, "UndoKey", &undo_key)
+                            .await
+                    }
+                    e => e,
+                };
+                let sent = match sent {
+                    Ok(()) => {
+                        conn.emit_signal(None::<()>, OBJECT_PATH, INTERFACE, "Keys", &keys)
                             .await
                     }
                     e => e,
@@ -133,6 +141,15 @@ async fn run() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The keys the extension holds, with their actions' names (`Ink1.Keys`).
+/// The extension holds none while correcting a candidate.
+fn shell_keys(ink: &SharedInk) -> Vec<(String, String)> {
+    ink::keys(ink, false)
+        .into_iter()
+        .map(|(key, action)| (key, action.name()))
+        .collect()
 }
 
 #[derive(PartialEq, Eq)]
@@ -310,10 +327,13 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
         }
         "GetButtonErases" => reply(conn, &header, &crate::settings().pad.button_erases).await,
         "GetUndoKey" => reply(conn, &header, &ink::undo_key(ink).unwrap_or_default()).await,
+        "GetKeys" => reply(conn, &header, &shell_keys(ink)).await,
         "GetPinned" => reply(conn, &header, &crate::placement::pinned()).await,
         "SetPinned" => match body.deserialize::<bool>() {
             Ok(pinned) => {
                 crate::placement::set_pinned(pinned);
+                // Escape is held or not with the pin.
+                ink::changed(ink);
                 reply(conn, &header, &()).await
             }
             Err(e) => invalid(conn, &header, e).await,

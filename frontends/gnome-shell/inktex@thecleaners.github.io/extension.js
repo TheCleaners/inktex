@@ -125,13 +125,26 @@ function textFieldFocused(ms) {
     });
 }
 
-/** A candidate as it reads, its LaTeX underneath when that differs. */
-function candidateLabel(shown, latex) {
+/**
+ * A candidate as it reads, its LaTeX underneath when that differs, and the
+ * key that inserts it, if one does.
+ */
+function candidateLabel(shown, latex, key = null) {
+    const outer = new St.BoxLayout({style_class: 'inktex-row'});
+    if (key) {
+        outer.add_child(new St.Label({
+            name: 'key',
+            style_class: 'inktex-key',
+            text: key,
+            y_align: Clutter.ActorAlign.START,
+        }));
+    }
     const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
     box.add_child(new St.Label({style_class: 'inktex-preview', text: shown}));
     if (shown !== latex)
         box.add_child(new St.Label({style_class: 'inktex-latex', text: latex}));
-    return box;
+    outer.add_child(box);
+    return outer;
 }
 
 class Pad {
@@ -181,14 +194,17 @@ class Pad {
         this._canvas.connect('motion-event', (_a, e) => this._motion(e));
         this._canvas.connect('button-release-event', (_a, e) => this._release(e));
         this._canvas.connect('touch-event', (_a, e) => this._touch(e));
-        this._undoAction = 0;
+        // The keys inktex-pad says to hold ([accelerator, action] pairs),
+        // and the ones held: action id -> [accelerator, action].
+        this._keys = [];
+        this._held = new Map();
+        this._shown = 0;
         this._eraser = null;
         this._acceleratorId = global.display.connect('accelerator-activated',
-            (_d, action) => {
-                if (action && action === this._undoAction) {
-                    debug('undo by shortcut');
-                    callInk('Undo').catch(e => this._failed(e));
-                }
+            (_d, id) => {
+                const held = this._held.get(id);
+                if (held)
+                    this._keyPressed(...held);
             });
 
         this._candidates = new St.BoxLayout({style_class: 'inktex-row'});
@@ -264,36 +280,51 @@ class Pad {
     }
 
     /**
-     * Holds the undo shortcut while inktex-pad says to (UndoKey: while the
-     * pad has ink or has just erased it), and only then.
+     * Holds the keys inktex-pad says to (Keys: the undo shortcut while
+     * there is ink to undo, the keys that pick candidates, Escape), only
+     * while the pad is shown and no candidate is being corrected.
      */
-    _syncUndoKey() {
-        const wanted = this.actor.visible ? this._undoKey ?? '' : '';
-        if (wanted === (this._heldKey ?? ''))
+    _syncKeys() {
+        const wanted = this.actor.visible && !this._editing ? this._keys : [];
+        const held = [...this._held.values()];
+        if (JSON.stringify(wanted) === JSON.stringify(held))
             return;
-        if (this._undoAction) {
-            const name = Meta.external_binding_name_for_action(this._undoAction);
-            global.display.ungrab_accelerator(this._undoAction);
+        for (const [id, [accelerator]] of this._held) {
+            const name = Meta.external_binding_name_for_action(id);
+            global.display.ungrab_accelerator(id);
             Main.wm.allowKeybinding(name, Shell.ActionMode.NONE);
-            this._undoAction = 0;
-            debug('undo shortcut released');
+            debug(`key ${accelerator} released`);
         }
-        this._heldKey = '';
-        if (wanted)
-            this._grabUndoKey(wanted);
+        this._held.clear();
+        for (const [accelerator, action] of wanted) {
+            const id = global.display.grab_accelerator(accelerator, Meta.KeyBindingFlags.NONE);
+            if (id === Meta.KeyBindingAction.NONE) {
+                debug(`cannot hold the key ${accelerator}`);
+                continue;
+            }
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(id),
+                Shell.ActionMode.ALL);
+            this._held.set(id, [accelerator, action]);
+            debug(`key ${accelerator} held: ${action}`);
+        }
     }
 
-    _grabUndoKey(accelerator) {
-        const action = global.display.grab_accelerator(accelerator, Meta.KeyBindingFlags.NONE);
-        if (action === Meta.KeyBindingAction.NONE) {
-            debug(`cannot hold the undo shortcut ${accelerator}`);
-            return;
-        }
-        Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action),
-            Shell.ActionMode.ALL);
-        this._undoAction = action;
-        this._heldKey = accelerator;
-        debug(`undo shortcut ${accelerator} held`);
+    /** A held key was pressed: `action` is inktex-pad's name for it. */
+    _keyPressed(accelerator, action) {
+        debug(`${action} by key ${accelerator}`);
+        const choose = /^choose (\d+)$/.exec(action);
+        if (action === 'undo')
+            callInk('Undo').catch(e => this._failed(e));
+        else if (action === 'close')
+            this.hide();
+        else if (choose)
+            this._choose(Number(choose[1]));
+    }
+
+    /** The key that inserts candidate `index`, if one does. */
+    _keyFor(index) {
+        const key = this._keys.find(([k, a]) => a === `choose ${index}` && k.length === 1);
+        return key ? key[0] : null;
     }
 
     show() {
@@ -308,12 +339,9 @@ class Pad {
         this._signal = Gio.DBus.session.signal_subscribe(INK_NAME, INK_IFACE, 'Changed',
             INK_PATH, null, Gio.DBusSignalFlags.NONE,
             (_c, _s, _p, _i, _n, params) => this._update(params.deepUnpack()));
-        this._undoSignal = Gio.DBus.session.signal_subscribe(INK_NAME, INK_IFACE, 'UndoKey',
+        this._keysSignal = Gio.DBus.session.signal_subscribe(INK_NAME, INK_IFACE, 'Keys',
             INK_PATH, null, Gio.DBusSignalFlags.NONE,
-            (_c, _s, _p, _i, _n, params) => {
-                [this._undoKey] = params.deepUnpack();
-                this._syncUndoKey();
-            });
+            (_c, _s, _p, _i, _n, params) => this._setKeys(params.deepUnpack()[0]));
         this.actor.show();
         // Full-screen windows go straight to the display, above the shell,
         // unless composited.
@@ -324,12 +352,9 @@ class Pad {
                 [this._buttonErases] = reply.deepUnpack();
             })
             .catch(e => debug(`no eraser setting: ${e.message}`));
-        callInk('GetUndoKey', null, '(s)')
-            .then(reply => {
-                [this._undoKey] = reply.deepUnpack();
-                this._syncUndoKey();
-            })
-            .catch(e => debug(`no undo shortcut: ${e.message}`));
+        callInk('GetKeys', null, '(a(ss))')
+            .then(reply => this._setKeys(reply.deepUnpack()[0]))
+            .catch(e => debug(`no keys: ${e.message}`));
         callInk('GetPinned', null, '(b)')
             .then(reply => {
                 [this._pin.checked] = reply.deepUnpack();
@@ -349,13 +374,13 @@ class Pad {
         this._fade = null;
         this.actor.remove_all_transitions();
         this.actor.hide();
-        this._syncUndoKey();
+        this._syncKeys();
         global.compositor.enable_unredirect();
         if (this._signal) {
             Gio.DBus.session.signal_unsubscribe(this._signal);
             this._signal = 0;
-            Gio.DBus.session.signal_unsubscribe(this._undoSignal);
-            this._undoSignal = 0;
+            Gio.DBus.session.signal_unsubscribe(this._keysSignal);
+            this._keysSignal = 0;
         }
         // The ink goes with the pad: the next one starts empty. With no
         // callback, the call asks for no answer.
@@ -493,6 +518,16 @@ class Pad {
         return GLib.SOURCE_REMOVE;
     }
 
+    /** The keys to hold changed; the candidates' labels show them. */
+    _setKeys(keys) {
+        const labels = this._candidateList?.map((_l, i) => this._keyFor(i));
+        this._keys = keys;
+        this._syncKeys();
+        const now = this._candidateList?.map((_l, i) => this._keyFor(i));
+        if (JSON.stringify(labels) !== JSON.stringify(now))
+            this._showCandidates(null, this._candidateList, ++this._shown);
+    }
+
     _update([status, message, candidates, strokes]) {
         this._strokes = strokes;
         this._canvas.queue_repaint();
@@ -502,10 +537,11 @@ class Pad {
         }
         // Candidates are shown once their previews are known: a button
         // whose label changed under the pointer would lose the click.
-        this._shown = (this._shown ?? 0) + 1;
+        this._shown++;
         this._showCandidates(status, candidates, this._shown);
     }
 
+    /** Shows the candidates; `status` null: only their keys changed. */
     async _showCandidates(status, candidates, shown) {
         let previews = candidates;
         if (candidates.length > 0) {
@@ -535,7 +571,7 @@ class Pad {
                 // A side button (a pen's, or the right mouse button)
                 // corrects the candidate instead of inserting it.
                 button_mask: St.ButtonMask.ONE | St.ButtonMask.TWO | St.ButtonMask.THREE,
-                child: candidateLabel(previews[i] ?? latex, latex),
+                child: candidateLabel(previews[i] ?? latex, latex, this._keyFor(i)),
             });
             button.connect('clicked', (_b, clicked) => {
                 if (clicked === Clutter.BUTTON_PRIMARY)
@@ -555,7 +591,9 @@ class Pad {
             can_focus: false,
             child: candidateLabel('½', '\\frac{1}{2}'),
         }));
-        debug(`status ${status} candidates ${JSON.stringify(candidates)}`);
+        if (status !== null)
+            debug(`status ${status} candidates ${JSON.stringify(candidates)}`);
+        debug(`keys ${JSON.stringify(candidates.map((_l, i) => this._keyFor(i)).filter(k => k))}`);
         this._reportSoon();
     }
 
@@ -573,6 +611,7 @@ class Pad {
         this._candidates.hide();
         this._editor.show();
         this._status.text = 'Correct the LaTeX, then press Enter (Escape cancels)';
+        this._syncKeys();
         this._grab ??= Main.pushModal(this.actor);
         this._editor.clutter_text.grab_key_focus();
         debug(`correcting ${index} ${JSON.stringify(latex)}`);
@@ -591,6 +630,7 @@ class Pad {
             Main.popModal(this._grab);
             this._grab = null;
         }
+        this._syncKeys();
         debug('correcting done');
         if (accept)
             this._choose(editing.index, text);

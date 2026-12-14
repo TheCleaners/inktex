@@ -17,6 +17,7 @@
 //! [pad]
 //! record = false      # save chosen formulas as ink files
 //! undo_shortcut = "<Control>z"  # undoes a stroke while the pad has ink; "" for none
+//! pick_keys = true   # 1 to 9 and Enter insert a candidate, Escape closes the pad
 //! scribble_erases = true  # scribbling over ink erases it
 //! button_erases = true    # drawing with a pen's side button (or the right button) erases
 //! ```
@@ -68,6 +69,10 @@ pub struct Pad {
     /// application gets it otherwise), as an accelerator (`<Control>z`);
     /// empty for none. Always a valid shortcut or empty.
     pub undo_shortcut: String,
+    /// Whether the pad takes 1 to 9 and Enter from the application while
+    /// it shows candidates (they insert one), and Escape while it is open
+    /// and not pinned (it closes the pad).
+    pub pick_keys: bool,
     /// Whether scribbling over ink erases it.
     pub scribble_erases: bool,
     /// Whether drawing with a pen's side button held (or a mouse's right
@@ -83,6 +88,7 @@ impl Default for Pad {
         Pad {
             record: false,
             undo_shortcut: DEFAULT_UNDO_SHORTCUT.to_owned(),
+            pick_keys: true,
             scribble_erases: true,
             button_erases: true,
         }
@@ -143,6 +149,7 @@ impl Config {
                     ("pad", "record") => set_bool(value, &mut config.pad.record),
                     ("pad", "scribble_erases") => set_bool(value, &mut config.pad.scribble_erases),
                     ("pad", "button_erases") => set_bool(value, &mut config.pad.button_erases),
+                    ("pad", "pick_keys") => set_bool(value, &mut config.pad.pick_keys),
                     ("pad", "undo_shortcut") => match value.as_str().map(str::trim) {
                         Some(s) if s.is_empty() || Shortcut::parse(s).is_some() => {
                             config.pad.undo_shortcut = s.to_owned();
@@ -183,6 +190,7 @@ impl Config {
              [pad]\n\
              record = {}\n\
              undo_shortcut = {}\n\
+             pick_keys = {}\n\
              scribble_erases = {}\n\
              button_erases = {}\n",
             self.tex.scripts,
@@ -191,6 +199,7 @@ impl Config {
             self.recognition.gpu,
             self.pad.record,
             toml_string(&self.pad.undo_shortcut),
+            self.pad.pick_keys,
             self.pad.scribble_erases,
             self.pad.button_erases,
         )
@@ -333,10 +342,10 @@ mod tests {
             "[tex]\nscripts = false\npage_size = 5\n\
              [recognition]\nmodel = \"texteller\"\ngpu = false\n\
              [pad]\nrecord = true\nundo_shortcut = \"<Alt>BackSpace\"\n\
-             scribble_erases = false\nbutton_erases = false\n",
+             scribble_erases = false\nbutton_erases = false\npick_keys = false\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert!(!c.pad.scribble_erases && !c.pad.button_erases);
+        assert!(!c.pad.scribble_erases && !c.pad.button_erases && !c.pad.pick_keys);
         assert_eq!(c.pad.undo_shortcut, "<Alt>BackSpace");
         assert!(!c.tex.scripts);
         assert_eq!(c.tex.page_size, 5);
@@ -392,6 +401,7 @@ mod tests {
         c.pad.undo_shortcut = String::new();
         c.pad.scribble_erases = false;
         c.pad.button_erases = false;
+        c.pad.pick_keys = false;
         assert_eq!(Config::parse(&c.to_toml()), (c, vec![]));
         assert_eq!(
             Config::parse(&Config::default().to_toml()),

@@ -54,3 +54,8 @@
     font-family: monospace;
     min-height: 2.4em;
 }
+
+.inktex-key {
+  font-size: 0.8em;
+  color: #aaaaaa;
+}

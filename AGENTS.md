@@ -20,6 +20,7 @@ crates/inktex-core/     platform-independent core (Rust; sync, no I/O)
   src/keysym.rs         X keysyms → core keys (IBus and fcitx5 both use them)
   src/session.rs        ink session: recognition requests, stale results, candidates
   src/shortcut.rs       accelerators (<Control>z) matched against X keysyms
+  src/padkeys.rs        the keys the pad holds (undo, 1-9, Enter, Escape)
   src/erase.rs          erasing with a stroke: scribbles, eraser paths
 crates/inktex-config/   the settings file (config.toml): format, reading, writing
 crates/inktex-ibus/     IBus frontend (Rust, zbus; no libibus)
@@ -33,7 +34,7 @@ crates/inktex-pad/      drawing pad (GTK4, wlr-layer-shell)
   src/window.rs         the pad as a window or layer surface
   src/shell.rs          org.inktex.Ink1 for the GNOME Shell extension
   src/dbus.rs           Recognizer1 and Frontend1 clients
-  src/claims.rs         the undo shortcut, claimed from the input method
+  src/claims.rs         the pad's keys, claimed from the input method
   src/placement.rs      remembering where the pad was left, and the pin
 crates/inktex-settings/ settings window (GTK4), edits the settings file
 crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)

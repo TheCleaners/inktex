@@ -56,6 +56,9 @@ On GNOME the InkTeX Shell extension holds the key; elsewhere the pad
 claims it from the input method (fcitx5 or IBus), which keeps it from
 the application while the pad has ink, whatever input method is active
 with fcitx5.
+The keys that pick candidates and close the pad (below) are held the
+same way, and only while they do something; correcting a candidate
+releases them all.
 .SS Inserting
 Each candidate is shown as it reads, in Unicode
 .RB ( \(12 ,
@@ -66,6 +69,20 @@ What is inserted is the LaTeX.
 .PP
 Clicking a candidate hands it to the input method, which inserts it into
 the application that has the keyboard.
+So does its key: while candidates are shown, each of the first nine is
+numbered, and pressing
+.BR 1 \(en 9
+inserts that candidate and
+.B Enter
+the first, so the pen need not aim at them.
+While the pad is open and not pinned,
+.B Escape
+closes it.
+These keys do not reach the application then; any other time they do.
+.BR inktex\-settings (1)
+turns them off.
+Mapping a tablet's buttons to these keys (in the desktop's tablet
+settings) puts picking and closing on the tablet.
 The canvas glows green for a moment, and the pad fades out and closes.
 To write several formulas in a row, press the pin button: the pad then
 stays open and clears the canvas for the next formula

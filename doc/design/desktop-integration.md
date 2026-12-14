@@ -116,6 +116,15 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   bus connection, so a pad that dies leaves no key taken. Shortcut
   matching is the core's (`shortcut.rs`), the same for both input
   methods.
+- **Keys that pick candidates:** held the same way, and decided by the
+  core with the undo shortcut (`padkeys.rs`): while candidates are shown,
+  1 to 9 insert the candidate with that number and Enter the first; while
+  the pad is open and not pinned, Escape closes it. Each candidate shows
+  its key. While a candidate is being corrected the pad has the keyboard
+  and holds no keys. A setting (`pick_keys`) turns them off. Aiming a pen
+  at small buttons is hard, and a tablet's buttons can be mapped to these
+  keys by the desktop, so they also give the tablet's buttons something
+  to do without InkTeX reading the tablet.
 - **Erasing:** a scribble over ink erases what it covers, and an eraser
   path (a pen's eraser end, a side button held, a mouse's right or middle
   button) erases every stroke it passes near; both are settings, except

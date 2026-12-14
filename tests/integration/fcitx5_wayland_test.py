@@ -456,7 +456,7 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     probe.settle()
     before = last_text()
     keys.send("ctrl z")
-    pad.until(lambda line: line == "inktex-pad: undo by shortcut", "the stroke undone")
+    pad.until(lambda line: line == "inktex-pad: undo by key <Control>z", "the stroke undone")
     pad.until(lambda line: line == "inktex-pad: claimed []", "the shortcut released")
     probe.settle()
     checks.eq("with ink on the pad, Ctrl+Z undoes a stroke, not the application's text",
@@ -466,7 +466,7 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     probe.until(lambda line: line.startswith("TEXT "), "the application's undo")
     checks.true("with an empty pad, Ctrl+Z goes to the application",
                 last_text() != before
-                and sum(line == "inktex-pad: undo by shortcut" for line in pad.lines) == 1)
+                and sum(line == "inktex-pad: undo by key <Control>z" for line in pad.lines) == 1)
 
     # Scribbling over ink erases it, and the shortcut stays claimed so Ctrl+Z
     # brings it back; a right-button path erases what it crosses.
@@ -496,7 +496,7 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     probe.settle()
     before = last_text()
     keys.send("ctrl z")
-    pad.until(lambda line: line == "inktex-pad: undo by shortcut", "the erasure undone")
+    pad.until(lambda line: line == "inktex-pad: undo by key <Control>z", "the erasure undone")
     probe.settle()
     checks.eq("after an erasure empties the pad, Ctrl+Z undoes it, not the application's text",
               last_text(), before)
@@ -512,9 +512,33 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
                 "inktex-pad: eraser stroke (button)" in pad.lines
                 and "inktex-pad: erased 1" in pad.lines)
     keys.send("ctrl z")
-    pad.until(lambda line: line == "inktex-pad: undo by shortcut", "the second erasure undone")
+    pad.until(lambda line: line == "inktex-pad: undo by key <Control>z", "the second erasure undone")
     keys.send("ctrl z")
     pad.until(lambda line: line == "inktex-pad: claimed []", "the shortcut released")
+
+    # While candidates are shown, each is numbered and its digit inserts
+    # it (Enter the first); pinned, the pad leaves Escape to the
+    # application.
+    pad.forget()
+    stroke_across()
+    pad.until(lambda line: line.startswith("inktex-pad: status Ready")
+              and "alternative" in line, "the alternatives", timeout=30)
+    pad.until(lambda line: line == 'inktex-pad: keys ["1", "2"]', "the numbered candidates")
+    claimed = pad.until(lambda line: line.startswith("inktex-pad: claimed [")
+                        and '"2"' in line, "the candidate keys claimed")
+    checks.eq("the pad claims the undo shortcut, 1 and 2, and Enter",
+              claimed, 'inktex-pad: claimed ["<Control>z", "1", "2", "Return"]')
+    probe.settle()
+    before = last_text()
+    keys.type("2")
+    probe.until(text_is(before + "\\stub{alternative}"), "the second candidate inserted")
+    pad.until(lambda line: line == "inktex-pad: choose 1 by key 2", "the key's action")
+    checks.eq("2 inserts the second candidate", last_text(), before + "\\stub{alternative}")
+    pad.until(lambda line: line == "inktex-pad: claimed []", "the keys released")
+    keys.type("2")
+    probe.until(text_is(before + "\\stub{alternative}2"), "a 2 typed")
+    checks.eq("with no candidates, 2 goes to the application",
+              last_text(), before + "\\stub{alternative}2")
 
     # A candidate can be corrected before it goes in: the right button (as
     # a pen's side button) opens its LaTeX in a field that has the
@@ -586,6 +610,28 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     checks.true("opened for one formula, the pad closes after the insert",
                 any(line == "inktex-pad: inserted, closing" for line in pad.lines))
     checks.true("closing keeps the pin", pad_state().get("pinned") is True)
+
+    # Not pinned, the pad holds Escape while it is open, and Escape closes
+    # it; the application does not see the key.
+    pad_proc = inktest.start([pad_bin], env=dict(gtk_env, INKTEX_DEBUG="1"),
+                             stdout=subprocess.PIPE, stderr=open(logs["pad"], "a"))
+    pad = Lines(pad_proc, "the pad")
+    pad.until(lambda line: line == "inktex-pad: ready layer-shell=true", "the pad again")
+    # Where it was left: until it is there, the pin is somewhere else.
+    pad.until(lambda line: line == "inktex-pad: geometry canvas " + " ".join(map(str, canvas)),
+              "the pad where it was left")
+    pad.settle()  # the rest of that report, the pin's place among it
+    click("pin")
+    pad.until(lambda line: line == 'inktex-pad: claimed ["Escape"]', "Escape claimed")
+    checks.true("unpinned, the open pad claims Escape", pad_state().get("pinned") is False)
+    probe.settle()
+    before = last_text()
+    keys.key("Escape")
+    pad.until(lambda line: line == "inktex-pad: close by key Escape", "Escape pressed")
+    inktest.wait_for(lambda: pad_proc.poll() is not None, what="Escape closing the pad")
+    probe.settle()
+    checks.eq("Escape closes the pad, and the application does not see it",
+              last_text(), before)
 
     # No focused entry: the frontend holds the text for the entry used last
     # and commits it when it is focused again. A window without text input

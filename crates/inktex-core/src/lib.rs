@@ -7,6 +7,7 @@
 pub mod erase;
 pub mod ink;
 pub mod keysym;
+pub mod padkeys;
 pub mod placement;
 pub mod preview;
 pub mod render;

@@ -53,6 +53,8 @@ struct Pad {
     erasing: Option<bool>,
     /// It erases, so it is drawn as an eraser, not as ink.
     looks_erasing: bool,
+    /// The keys taken from the application through the input method.
+    claims: crate::claims::Claims,
 }
 
 type Shared = Rc<RefCell<Pad>>;
@@ -127,7 +129,6 @@ pub fn build(app: &gtk::Application) {
         .name("pin")
         .active(crate::placement::pinned())
         .build();
-    pin.connect_toggled(|b| crate::placement::set_pinned(b.is_active()));
     let close = tool_button("window-close-symbolic", "Close");
     let tools = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     tools.append(&status);
@@ -184,6 +185,7 @@ pub fn build(app: &gtk::Application) {
         inserted: None,
         erasing: None,
         looks_erasing: false,
+        claims: crate::claims::Claims::default(),
     }));
     OPEN.with(|o| *o.borrow_mut() = Rc::downgrade(&pad));
     if layer_shell {
@@ -283,16 +285,32 @@ pub fn build(app: &gtk::Application) {
         let ink = ink.clone();
         clear.connect_clicked(move |_| ink::clear(&ink));
     }
-    let claims = crate::claims::Claims::start(&ink);
+    {
+        let wanted = Rc::downgrade(&pad);
+        let pressed = Rc::downgrade(&pad);
+        let claims = pad.borrow().claims.clone();
+        claims.start(
+            move || wanted.upgrade().map(|p| keys(&p)).unwrap_or_default(),
+            move |action| {
+                if let Some(pad) = pressed.upgrade() {
+                    key_pressed(&pad, action);
+                }
+            },
+        );
+    }
+    {
+        let pad = pad.clone();
+        pin.connect_toggled(move |b| {
+            crate::placement::set_pinned(b.is_active());
+            sync_keys(&pad);
+        });
+    }
     {
         let pad = Rc::downgrade(&pad);
-        let weak_ink = Rc::downgrade(&ink);
         ink::set_listener(&ink, move || {
             if let Some(pad) = pad.upgrade() {
                 refresh(&pad);
-            }
-            if let Some(ink) = weak_ink.upgrade() {
-                claims.sync(&ink);
+                sync_keys(&pad);
             }
         });
     }
@@ -315,9 +333,47 @@ pub fn build(app: &gtk::Application) {
     debug!("ready layer-shell={layer_shell}");
 }
 
-/// A candidate as it reads, with its LaTeX underneath when that differs.
-fn candidate_label(latex: &str, shown: &str) -> gtk::Box {
+/// The keys the pad holds now (none while correcting).
+fn keys(pad: &Shared) -> Vec<(String, inktex_core::padkeys::Action)> {
+    let p = pad.borrow();
+    ink::keys(&p.ink, p.editing.is_some())
+}
+
+/// Claims the keys the pad holds now, releasing the others.
+fn sync_keys(pad: &Shared) {
+    let (keys, claims) = (keys(pad), pad.borrow().claims.clone());
+    claims.sync(keys);
+}
+
+/// A held key was pressed in the application.
+fn key_pressed(pad: &Shared, action: inktex_core::padkeys::Action) {
+    use inktex_core::padkeys::Action;
+    match action {
+        Action::Undo => {
+            let ink = pad.borrow().ink.clone();
+            ink::undo(&ink);
+        }
+        Action::Choose(index) => choose(pad, index, None),
+        Action::Close => {
+            let window = pad.borrow().window.clone();
+            window.close();
+        }
+    }
+}
+
+/// A candidate as it reads, with its LaTeX underneath when that differs,
+/// and the key that inserts it, if one does.
+fn candidate_label(latex: &str, shown: &str, key: Option<&str>) -> gtk::Box {
+    let outer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    if let Some(key) = key {
+        let number = gtk::Label::new(Some(key));
+        number.set_widget_name("key");
+        number.add_css_class("dim-label");
+        number.set_valign(gtk::Align::Start);
+        outer.append(&number);
+    }
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    outer.append(&content);
     let big = gtk::Label::new(None);
     big.set_markup(&format!(
         "<span size=\"x-large\">{}</span>",
@@ -332,7 +388,7 @@ fn candidate_label(latex: &str, shown: &str) -> gtk::Box {
         small.set_max_width_chars(24);
         content.append(&small);
     }
-    content
+    outer
 }
 
 /// A handle the pointer drags: the grip along the top, or the resize
@@ -570,9 +626,11 @@ fn refresh(pad: &Shared) {
         .iter()
         .map(|latex| inktex_core::preview::preview(latex))
         .collect();
+    let held = keys(pad);
     for (i, (latex, shown)) in candidates.iter().zip(&previews).enumerate() {
+        let key = inktex_core::padkeys::label(&held, i);
         let button = gtk::Button::builder()
-            .child(&candidate_label(latex, shown))
+            .child(&candidate_label(latex, shown, key))
             .tooltip_text(latex)
             .focus_on_click(false)
             .can_focus(false)
@@ -609,7 +667,7 @@ fn refresh(pad: &Shared) {
     // An invisible two-line candidate keeps the row's height whatever it
     // holds, so the pad never changes size and the canvas stays put.
     let placeholder = gtk::Button::builder()
-        .child(&candidate_label("\\frac{1}{2}", "½"))
+        .child(&candidate_label("\\frac{1}{2}", "½", None))
         .opacity(0.0)
         .can_target(false)
         .can_focus(false)
@@ -618,6 +676,10 @@ fn refresh(pad: &Shared) {
     row.append(&placeholder);
     debug!("status {status:?} candidates {candidates:?}");
     debug!("previews {previews:?}");
+    let labels: Vec<&str> = (0..candidates.len())
+        .filter_map(|i| inktex_core::padkeys::label(&held, i))
+        .collect();
+    debug!("keys {labels:?}");
     let pad = pad.clone();
     // Geometry is known once GTK has laid the new buttons out.
     glib::timeout_add_local_once(Duration::from_millis(50), move || report_geometry(&pad));
@@ -626,7 +688,8 @@ fn refresh(pad: &Shared) {
 /// Opens candidate `index` for correction: its LaTeX in a field that has
 /// the keyboard until Enter inserts it or Escape gives up.
 fn start_correcting(pad: &Shared, index: usize) {
-    let p = &mut *pad.borrow_mut();
+    let mut guard = pad.borrow_mut();
+    let p = &mut *guard;
     let Some(latex) = p.ink.borrow().session.candidates().into_iter().nth(index) else {
         return;
     };
@@ -644,18 +707,23 @@ fn start_correcting(pad: &Shared, index: usize) {
     }
     p.editor.grab_focus();
     p.editor.set_position(-1);
+    drop(guard);
+    sync_keys(pad);
 }
 
 /// Closes the field, giving the keyboard back to the application; returns
 /// what was being corrected.
 fn stop_correcting(pad: &Shared) -> Option<(usize, String)> {
-    let p = &mut *pad.borrow_mut();
+    let mut guard = pad.borrow_mut();
+    let p = &mut *guard;
     let editing = p.editing.take()?;
     p.row.set_visible_child_name("candidates");
     if p.layer_shell {
         p.window.set_keyboard_mode(KeyboardMode::None);
     }
     debug!("correcting done");
+    drop(guard);
+    sync_keys(pad);
     Some(editing)
 }
 

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use gtk4::glib;
 use inktex_core::ink::Point;
+use inktex_core::padkeys::{self, Action};
 use inktex_core::session::{Added, InkSession, RecognitionRequest, Status};
 
 use crate::dbus;
@@ -60,7 +61,7 @@ pub fn set_listener(ink: &SharedInk, f: impl Fn() + 'static) {
 }
 
 /// Tells the listener; no borrow of the ink is held while it runs.
-fn changed(ink: &SharedInk) {
+pub fn changed(ink: &SharedInk) {
     let listener = ink.borrow().listener.clone();
     if let Some(f) = listener {
         f();
@@ -97,8 +98,22 @@ pub fn eraser_stroke(ink: &SharedInk, points: Vec<Point>, eraser_end: bool) {
     edited(ink);
 }
 
-/// The shortcut the pad should hold now, if any: its undo shortcut, while
-/// undoing there is wanted (`InkSession::wants_undo_key`).
+/// The keys the pad holds now, and what each does (`padkeys`). While a
+/// candidate is being corrected it holds none.
+pub fn keys(ink: &SharedInk, correcting: bool) -> Vec<(String, Action)> {
+    let settings = crate::settings().pad;
+    let pad = padkeys::Pad::of(&ink.borrow().session, crate::placement::pinned(), correcting);
+    padkeys::keys(
+        &pad,
+        &padkeys::Settings {
+            undo: &settings.undo_shortcut,
+            pick_keys: settings.pick_keys,
+        },
+    )
+}
+
+/// The undo shortcut alone, while undoing is wanted: for a GNOME Shell
+/// extension from before the other keys (`Ink1.UndoKey`).
 pub fn undo_key(ink: &SharedInk) -> Option<String> {
     let wanted = ink.borrow().session.wants_undo_key();
     let key = crate::settings().pad.undo_shortcut;
