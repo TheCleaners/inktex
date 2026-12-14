@@ -124,6 +124,9 @@ async fn run() -> Result<(), String> {
             });
         });
     }
+    // The pen, when captured (the pen_capture setting): kept until the
+    // service ends, which releases it.
+    let _capture = capture_pen(&conn, &ink);
     // Calls are read before the name is owned, so none is missed.
     let mut calls = zbus::MessageStream::from(&conn);
     conn.request_name(BUS_NAME)
@@ -150,6 +153,122 @@ fn shell_keys(ink: &SharedInk) -> Vec<(String, String)> {
         .into_iter()
         .map(|(key, action)| (key, action.name()))
         .collect()
+}
+
+thread_local! {
+    /// The canvas size the extension was last given (`Place`, `Adjust`,
+    /// `Remember`): the captured pen maps the tablet onto it.
+    static CANVAS: std::cell::Cell<(i32, i32)> =
+        const { std::cell::Cell::new(inktex_core::placement::DEFAULT_CANVAS) };
+}
+
+thread_local! {
+    /// Why the pen is not captured (`CaptureState::notice`), or empty.
+    static PEN_NOTICE: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+fn set_canvas(p: &Placement) {
+    CANVAS.with(|c| c.set((p.canvas_width, p.canvas_height)));
+}
+
+/// Captures the pen, if the settings say to. Strokes go into the ink as
+/// the extension's do; the extension draws the pen live from `Pen`
+/// signals: (kind, (x, y), eraser) with kind `hover`, `down`, `move`,
+/// `up` or `leave`, in canvas coordinates, and whether the stroke erases.
+fn capture_pen(conn: &Connection, ink: &SharedInk) -> Option<crate::pen::Capture> {
+    use inktex_core::tablet::{Mapping, PenEvent};
+    // The stroke being drawn, and whether it erases (as `eraser()` says).
+    type Stroke = (Vec<Point>, Option<bool>);
+    let stroke: std::rc::Rc<std::cell::RefCell<Option<Stroke>>> = Default::default();
+    let conn_notice = conn.clone();
+    let conn = conn.clone();
+    let weak = std::rc::Rc::downgrade(ink);
+    let on_event = move |event, axes: &inktex_core::tablet::PenAxes| {
+        let Some(ink) = weak.upgrade() else { return };
+        let (w, h) = CANVAS.with(|c| c.get());
+        let mapping = Mapping::new(axes, (f64::from(w), f64::from(h)));
+        let mut current = stroke.borrow_mut();
+        let looks_erasing = |eraser: Option<bool>| {
+            eraser == Some(true) || (eraser.is_some() && crate::settings().pad.button_erases)
+        };
+        let signal = match event {
+            PenEvent::Hover { x, y } if mapping.on_canvas(x, y) => {
+                Some(("hover", mapping.canvas_point(x, y), false))
+            }
+            PenEvent::Hover { .. } | PenEvent::Leave => Some(("leave", (0.0, 0.0), false)),
+            PenEvent::Down {
+                x,
+                y,
+                pressure,
+                t_ms,
+                eraser,
+            } => {
+                let (x, y) = mapping.canvas_point(x, y);
+                debug!("pen down {x:.0} {y:.0}");
+                ink::pen_down(&ink);
+                *current = Some((
+                    vec![Point {
+                        x,
+                        y,
+                        t_ms,
+                        pressure,
+                    }],
+                    eraser,
+                ));
+                Some(("down", (x, y), looks_erasing(eraser)))
+            }
+            PenEvent::Move {
+                x,
+                y,
+                pressure,
+                t_ms,
+            } => current.as_mut().map(|(points, eraser)| {
+                let (x, y) = mapping.canvas_point(x, y);
+                points.push(Point {
+                    x,
+                    y,
+                    t_ms,
+                    pressure,
+                });
+                ("move", (x, y), looks_erasing(*eraser))
+            }),
+            PenEvent::Up => current.take().map(|(points, eraser)| {
+                let last = points.last().map_or((0.0, 0.0), |p| (p.x, p.y));
+                debug!("pen up {:.0} {:.0}", last.0, last.1);
+                match eraser {
+                    Some(end) => ink::eraser_stroke(&ink, points, end),
+                    None => ink::add_stroke(&ink, points),
+                }
+                ("up", last, false)
+            }),
+        };
+        if let Some((kind, at, erasing)) = signal {
+            let conn = conn.clone();
+            glib::MainContext::default().spawn_local(async move {
+                let _ = conn
+                    .emit_signal(
+                        None::<()>,
+                        OBJECT_PATH,
+                        INTERFACE,
+                        "Pen",
+                        &(kind, at, erasing),
+                    )
+                    .await;
+            });
+        }
+    };
+    let conn = conn_notice;
+    let on_state = move |state: inktex_core::tablet::CaptureState| {
+        let notice = state.notice().unwrap_or_default();
+        PEN_NOTICE.with(|n| n.set(notice));
+        let conn = conn.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let _ = conn
+                .emit_signal(None::<()>, OBJECT_PATH, INTERFACE, "PenNotice", &(notice,))
+                .await;
+        });
+    };
+    crate::pen::start(on_event, on_state)
 }
 
 #[derive(PartialEq, Eq)]
@@ -273,6 +392,7 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
         "Place" => match body.deserialize::<((i32, i32), (i32, i32))>() {
             Ok((area, chrome)) => {
                 let p = crate::placement::load(area, chrome);
+                set_canvas(&p);
                 reply(
                     conn,
                     &header,
@@ -297,6 +417,7 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
                 };
                 match p {
                     Some(p) => {
+                        set_canvas(&p);
                         reply(
                             conn,
                             &header,
@@ -311,12 +432,14 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
         },
         "Remember" => match body.deserialize::<(i32, i32, i32, i32)>() {
             Ok((left, top, canvas_width, canvas_height)) => {
-                crate::placement::save(Placement {
+                let p = Placement {
                     left,
                     top,
                     canvas_width,
                     canvas_height,
-                });
+                };
+                set_canvas(&p);
+                crate::placement::save(p);
                 reply(conn, &header, &()).await
             }
             Err(e) => invalid(conn, &header, e).await,
@@ -329,6 +452,14 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
         "GetUndoKey" => reply(conn, &header, &ink::undo_key(ink).unwrap_or_default()).await,
         "GetKeys" => reply(conn, &header, &shell_keys(ink)).await,
         "GetPinned" => reply(conn, &header, &crate::placement::pinned()).await,
+        "GetPenNotice" => reply(conn, &header, &PEN_NOTICE.with(|n| n.get())).await,
+        "SetCanvas" => match body.deserialize::<(i32, i32)>() {
+            Ok((canvas_width, canvas_height)) => {
+                CANVAS.with(|c| c.set((canvas_width, canvas_height)));
+                reply(conn, &header, &()).await
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
         "GetLarge" => reply(conn, &header, &crate::placement::large()).await,
         "SetLarge" => match body.deserialize::<bool>() {
             Ok(large) => {

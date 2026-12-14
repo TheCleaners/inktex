@@ -149,6 +149,57 @@ Pressed again, it gives the pad back the size and place you left it at;
 moving or resizing the large pad does not change those.
 It is remembered like the pin.
 As an ordinary window, the large pad is the window maximized.
+.SS Capturing the pen
+With
+.B pen_capture
+on (see
+.BR inktex\-settings (1)),
+the open pad takes a drawing tablet's pen from the desktop, so that the
+whole tablet maps onto the canvas: the writing uses the tablet's full
+width, however small the pad is on the screen.
+The part of the tablet used has the canvas's shape, centred, so writing is
+not stretched; a ring shows where the pen is.
+The mouse, the keyboard and other devices are left alone, so the mouse
+still clicks the candidates and the pad's buttons while the pen draws.
+The pen comes back to the desktop when the pad closes, or the moment the
+pad's process ends, however it ends.
+.PP
+The pad reads the pen's devices in
+.I /dev/input/
+itself, so it needs read access to them.
+It takes the pens of the tablet chosen with
+.BR pen_tablet ,
+or of any tablet when none is chosen; screen tablets, where the pen
+already points where it touches, are never taken.
+.PP
+When the pen cannot be taken, it keeps working as usual, through the
+desktop, and the empty pad says why in its status line:
+.IP \(bu 2
+.IR "No tablet to capture" :
+no tablet is connected (or none is the chosen one).
+.IP \(bu 2
+.IR "no access to the tablet" :
+the pad may not read the device.
+Device files are usually readable by root and the
+.B input
+group only (joining that group also gives every program you run the
+keyboards); some systems give the logged-in user access through a udev
+rule instead
+.RB ( TAG+="uaccess" ).
+A security module (SELinux, AppArmor) or a sandbox (Flatpak without
+.BR \-\-device=input )
+refuses in the same way; SELinux records its denials in the audit log.
+.B INKTEX_DEBUG
+prints the device and the error.
+.IP \(bu 2
+.IR "another program holds it" :
+another program has taken the pen for itself.
+.IP \(bu 2
+.IR "Tablet unplugged" :
+the captured tablet went away.
+.PP
+While the pad is open it tries again every two seconds, so a tablet
+plugged in, or access given, takes effect without closing the pad.
 .SS Keyboard focus
 The pad never takes the keyboard where the desktop allows it, so the
 application keeps the cursor while you draw:

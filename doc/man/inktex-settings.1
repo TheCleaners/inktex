@@ -71,6 +71,16 @@ button, erases every stroke the path touches.
 Off, those draw ink.
 A pen's eraser end erases either way.
 .TP
+.B Capture the tablet's pen
+While the pad is open it takes a drawing tablet's pen from the desktop, so
+the whole tablet maps onto the canvas (see
+.BR inktex\-pad (1)).
+.TP
+.B Tablet
+Whose pen the pad takes: any tablet, or one of those connected.
+The line under it says whether the pad can read that tablet's pen, or
+why not.
+.TP
 .B Save formulas for testing
 Each candidate you pick on the pad is saved with the ink it was
 recognized from (see
@@ -100,6 +110,8 @@ undo_shortcut = "<Control>z"  # "": none
 pick_keys = true      # 1 to 9 and Enter pick, Escape closes
 scribble_erases = true  # scribbling over ink erases it
 button_erases = true    # side buttons (right, middle) erase
+pen_capture = false   # the open pad takes a tablet's pen
+pen_tablet = ""       # whose pen, "256c:0064"; "": any tablet
 .EE
 .RE
 .PP

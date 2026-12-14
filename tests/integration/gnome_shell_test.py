@@ -388,6 +388,53 @@ def main():
     checks.true("the closed pad holds no keys",
                 count("shell", "key Escape released") > released)
 
+    # Pen capture: inktex-pad reads the tablet's pen itself (here a pipe in
+    # its place) and maps the whole tablet onto the canvas; the extension
+    # draws it, and the mouse still clicks.
+    with open(os.path.join(config, "config.toml"), "w") as f:
+        f.write("[pad]\nrecord = true\npen_capture = true\n")
+    os.mkfifo(session.pen_pipe)
+    started = count("ink", "pen captured: test pen")
+    checks.true("the pad opens with the pen captured", session.show_pad(gtk_env))
+    inktest.wait_for(lambda: count("ink", "pen captured: test pen") > started,
+                     what="the pen captured")
+    x, y, w, h = session.geometry("canvas")
+    ready = count("shell", "inktex-shell: status ready")
+    with open(session.pen_pipe, "w") as pen:
+        def report(t, *events):
+            for kind, code, value in events:
+                pen.write(f"{kind} {code} {value} {t}\n")
+            pen.write(f"0 0 0 {t}\n")
+            pen.flush()
+        pen.write("axes 32000 20000 200 8191\n")
+        report(0, (1, 320, 1), (3, 0, 8000), (3, 1, 10000))
+        report(10, (1, 330, 1), (3, 24, 4000))
+        for i in range(1, 11):
+            report(10 + 10 * i, (3, 0, 8000 + 1600 * i))
+        report(130, (1, 330, 0), (3, 24, 0))
+        report(140, (1, 320, 0))
+        inktest.wait_for(lambda: log_lines("shell", "inktex-shell: pen up "), what="the pen up")
+        down = log_lines("shell", "inktex-shell: pen down ")[-1].split()[3:5]
+        up = log_lines("shell", "inktex-shell: pen up ")[-1].split()[3:5]
+        (dx, dy), (ux, uy) = [float(v) for v in down], [float(v) for v in up]
+        checks.true(f"the whole tablet's width maps onto the canvas: {down}, {up} on {w}x{h}",
+                    abs(dx - w / 4) <= 2 and abs(ux - 3 * w / 4) <= 2
+                    and abs(dy - h / 2) <= 2 and abs(uy - h / 2) <= 2)
+        session.candidates_ready(ready + 1)
+    # The pipe closed, as an unplugged tablet would: the pad says so.
+    inktest.wait_for(lambda: log_lines("shell", "inktex-shell: pen notice: Tablet unplugged"),
+                     what="the unplugged notice in the extension", timeout=10)
+    checks.true("an unplugged tablet shows on the pad",
+                bool(log_lines("shell", "inktex-shell: pen notice: Tablet unplugged")))
+    probe.settle()
+    before = last_text()
+    session.click("candidate0")
+    probe.until(lambda line: line.startswith("TEXT ")
+                and ast.literal_eval(line[5:]).startswith(before + "\\stub{"),
+                "the candidate clicked with the mouse")
+    checks.true("with the pen captured, the mouse still clicks a candidate",
+                last_text().startswith(before + "\\stub{"))
+
     if os.path.exists(gnomesession.PREFS_HOST):
         started = os.path.join(work, "settings-started")
         with open(os.path.join(session.apps, "applications", "org.inktex.Settings.desktop"),

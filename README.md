@@ -72,7 +72,10 @@ pinned. Scribble over ink, or draw with the pen's
 side button or eraser end, to erase it. Right-click a candidate (or use
 the pen's side button) to correct its LaTeX before it goes in. Drag the grip along its top to move it
 and its bottom right corner to resize it; it remembers where you left it.
-Its large-pad button fills most of the screen, to write bigger. To collect your handwriting as test data, turn on
+Its large-pad button fills most of the screen, to write bigger. With a
+drawing tablet, "Capture the tablet's pen" in InkTeX Settings maps the
+whole tablet onto the pad while it is open (the pad needs read access to
+`/dev/input`; see `inktex-pad(1)`). To collect your handwriting as test data, turn on
 "Save formulas for testing" in InkTeX Settings (`inktex-settings`): the
 pad saves each formula you pick in `~/.local/share/inktex/recorded/` (see
 `inktex-pad(1)`). On GNOME, install InkTeX (GNOME lists only

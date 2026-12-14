@@ -137,12 +137,16 @@ class Session:
         # D-Bus activated services: the stub recognizer and the pad's ink.
         services = os.path.join(work, "services")
         os.makedirs(services)
+        # The pad reads its captured pen from here (once there is a pipe,
+        # and the settings turn capture on).
+        self.pen_pipe = os.path.join(work, "test-pen")
         for name, command, log in [
                 ("org.inktex.Recognizer", f"{recognizer} serve --backend stub", "recognizer"),
                 ("org.inktex.Ink", f"{pad_bin} --shell", "ink")]:
             wrapper = os.path.join(work, f"{name}.sh")
             with open(wrapper, "w") as f:
-                f.write(f"#!/bin/sh\nINKTEX_DEBUG=1 exec {command} >>{logs[log]} 2>&1\n")
+                f.write(f"#!/bin/sh\nINKTEX_DEBUG=1 INKTEX_TEST_PEN={self.pen_pipe} "
+                        f"exec {command} >>{logs[log]} 2>&1\n")
             os.chmod(wrapper, 0o755)
             with open(os.path.join(services, f"{name}.service"), "w") as f:
                 f.write(f"[D-BUS Service]\nName={name}\nExec={wrapper}\n")

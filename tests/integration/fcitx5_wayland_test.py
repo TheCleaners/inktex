@@ -658,6 +658,63 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     checks.eq("Escape closes the pad, and the application does not see it",
               last_text(), before)
 
+    # Pen capture: the pad reads the tablet's pen itself (here a pipe in
+    # its place) and maps the whole tablet onto the canvas; the mouse
+    # still clicks.
+    config = os.path.join(os.environ["XDG_CONFIG_HOME"], "inktex", "config.toml")
+    with open(config, "w") as f:
+        f.write("[pad]\npen_capture = true\n")
+    pipe = os.path.join(os.environ["XDG_RUNTIME_DIR"], "test-pen")
+    os.mkfifo(pipe)
+    pad_proc = inktest.start([pad_bin], env=dict(gtk_env, INKTEX_DEBUG="1", INKTEX_TEST_PEN=pipe),
+                             stdout=subprocess.PIPE, stderr=open(logs["pad"], "a"))
+    pad = Lines(pad_proc, "the pad")
+    pad.until(lambda line: line.startswith("inktex-pad: pen captured: test pen"), "the pen")
+    pad.until(lambda line: line == "inktex-pad: geometry canvas " + " ".join(map(str, canvas)),
+              "the pad where it was left")
+    w, h = canvas[2], canvas[3]
+    with open(pipe, "w") as pen:
+        def report(t, *events):
+            for kind, code, value in events:
+                pen.write(f"{kind} {code} {value} {t}\n")
+            pen.write(f"0 0 0 {t}\n")
+            pen.flush()
+        # The H640P: 160 x 100 mm. Hover, then touch at a quarter of the
+        # width, draw to three quarters along the middle, and lift.
+        pen.write("axes 32000 20000 200 8191\n")
+        report(0, (1, 320, 1), (3, 0, 8000), (3, 1, 10000))
+        report(10, (1, 330, 1), (3, 24, 4000))
+        for i in range(1, 11):
+            report(10 + 10 * i, (3, 0, 8000 + 1600 * i))
+        report(130, (1, 330, 0), (3, 24, 0))
+        report(140, (1, 320, 0))
+        down = pad.until(lambda line: line.startswith("inktex-pad: pen down "), "the pen down")
+        up = pad.until(lambda line: line.startswith("inktex-pad: pen up "), "the pen up")
+        dx, dy = (float(v) for v in down.split()[3:5])
+        ux, uy = (float(v) for v in up.split()[3:5])
+        checks.true(f"the whole tablet's width maps onto the canvas: {down}, {up} on {w}x{h}",
+                    abs(dx - w / 4) <= 2 and abs(ux - 3 * w / 4) <= 2
+                    and abs(dy - h / 2) <= 2 and abs(uy - h / 2) <= 2)
+        pad.until(lambda line: line.startswith("inktex-pad: status Ready"),
+                  "the pen's stroke recognized", timeout=30)
+    # The pipe closed, as an unplugged tablet would: the pad says so, and
+    # takes it again when it is back.
+    notice = pad.until(lambda line: line.startswith("inktex-pad: pen notice: Tablet unplugged"),
+                       "the unplugged notice", timeout=10)
+    checks.true(f"an unplugged tablet shows on the pad: {notice}", bool(notice))
+    probe.settle()
+    before = last_text()
+    click("candidate0")
+    probe.until(lambda line: line.startswith("TEXT ")
+                and ast.literal_eval(line[5:]).startswith(before + "\\stub{"),
+                "the candidate clicked with the mouse")
+    checks.true("with the pen captured, the mouse still clicks a candidate",
+                last_text().startswith(before + "\\stub{"))
+    # The pad still closes cleanly, letting the pen go.
+    inktest.wait_for(lambda: pad_proc.poll() is not None, what="the pad closing after the insert")
+    pad.until(lambda line: line == "inktex-pad: pen released", "the pen released")
+    checks.eq("the pad with the pen captured exits cleanly", pad_proc.returncode, 0)
+
     # No focused entry: the frontend holds the text for the entry used last
     # and commits it when it is focused again. A window without text input
     # takes the keyboard; wait until fcitx5 knows, since that travels from

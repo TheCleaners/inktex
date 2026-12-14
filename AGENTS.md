@@ -22,6 +22,7 @@ crates/inktex-core/     platform-independent core (Rust; sync, no I/O)
   src/shortcut.rs       accelerators (<Control>z) matched against X keysyms
   src/padkeys.rs        the keys the pad holds (undo, 1-9, Enter, Escape)
   src/erase.rs          erasing with a stroke: scribbles, eraser paths
+  src/tablet.rs         pen capture: which devices, their events, the mapping
 crates/inktex-config/   the settings file (config.toml): format, reading, writing
 crates/inktex-ibus/     IBus frontend (Rust, zbus; no libibus)
   src/address.rs        finding ibus-daemon's bus
@@ -36,6 +37,7 @@ crates/inktex-pad/      drawing pad (GTK4, wlr-layer-shell)
   src/dbus.rs           Recognizer1 and Frontend1 clients
   src/claims.rs         the pad's keys, claimed from the input method
   src/placement.rs      remembering where the pad was left, and the pin
+  src/pen.rs            the captured pen: opening and grabbing its devices
 crates/inktex-settings/ settings window (GTK4), edits the settings file
 crates/inktex-recognizer/  recognizer service and CLI (Rust; owns all ML code)
   src/manifest.rs       model directories and model.toml

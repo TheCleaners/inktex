@@ -162,6 +162,82 @@ fn switch(active: bool, state: &Shared, set: fn(&mut Config, bool)) -> gtk::Swit
     switch
 }
 
+/// The tablets the system has, from sysfs (no permission needed): id and
+/// name (`inktex_core::tablet::tablets`).
+fn tablets() -> Vec<(String, String)> {
+    let devices: Vec<_> = input_devices().into_iter().map(|(_, d)| d).collect();
+    inktex_core::tablet::tablets(&devices)
+}
+
+/// The input devices sysfs lists, with their device files.
+fn input_devices() -> Vec<(std::path::PathBuf, inktex_core::tablet::Device)> {
+    std::fs::read_dir("/sys/class/input")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("event"))
+        .map(|e| {
+            let dir = e.path().join("device");
+            let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+            let device = inktex_core::tablet::Device::from_sysfs(
+                &read("name"),
+                &read("id/vendor"),
+                &read("id/product"),
+                &read("capabilities/abs"),
+                &read("capabilities/key"),
+                &read("properties"),
+            );
+            (
+                std::path::Path::new("/dev/input").join(e.file_name()),
+                device,
+            )
+        })
+        .collect()
+}
+
+/// Whether the pad could take the chosen tablet's pen: its devices opened
+/// for reading, as the pad opens them (not taken, so a pen another
+/// program holds reads as ready).
+fn pen_access(chosen: &str) -> String {
+    use inktex_core::tablet::{CaptureState, Opened, capturable};
+    let opened: Vec<Opened> = input_devices()
+        .iter()
+        .filter(|(_, d)| capturable(d, chosen))
+        .map(|(path, _)| match std::fs::File::open(path) {
+            Ok(_) => Opened::Captured,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Opened::NoAccess,
+            Err(_) => Opened::Failed,
+        })
+        .collect();
+    match CaptureState::after(&opened, None) {
+        CaptureState::Captured => "The pad can read this tablet's pen".to_owned(),
+        state => state.notice().unwrap_or_default().to_owned(),
+    }
+}
+
+/// The tablet whose pen is captured: any external one, or one of those
+/// connected; a chosen one not connected now stays chosen.
+fn tablet_control(chosen: &str, state: &Shared) -> gtk::DropDown {
+    let mut entries = vec![(String::new(), "Any external tablet".to_owned())];
+    entries.extend(tablets());
+    if !chosen.is_empty() && !entries.iter().any(|(id, _)| id == chosen) {
+        entries.push((chosen.to_owned(), format!("{chosen} (not connected)")));
+    }
+    let names: Vec<&str> = entries.iter().map(|(_, n)| n.as_str()).collect();
+    let list = gtk::DropDown::from_strings(&names);
+    list.set_valign(gtk::Align::Center);
+    let selected = entries.iter().position(|(id, _)| id == chosen).unwrap_or(0);
+    list.set_selected(selected as u32);
+    let state = state.clone();
+    list.connect_selected_notify(move |l| {
+        if let Some((id, _)) = entries.get(l.selected() as usize) {
+            let id = id.clone();
+            update(&state, |c| c.pad.pen_tablet = id);
+        }
+    });
+    list
+}
+
 fn build(app: &gtk::Application) {
     let config = inktex_config::read("inktex-settings");
     let path = inktex_config::user_path();
@@ -281,6 +357,33 @@ fn build(app: &gtk::Application) {
             c.pad.button_erases = on
         }),
     );
+    row(
+        &pad,
+        "Capture the tablet's pen",
+        "While the pad is open it takes a drawing tablet's pen from the desktop, so the whole \
+         tablet maps onto the canvas; the mouse keeps working. Needs read access to the tablet \
+         (/dev/input)",
+        &switch(config.pad.pen_capture, &state, |c, on| {
+            c.pad.pen_capture = on
+        }),
+    );
+    let access = gtk::Label::builder()
+        .label(pen_access(&config.pad.pen_tablet))
+        .xalign(0.0)
+        .wrap(true)
+        .name("pen-access")
+        .build();
+    access.add_css_class("dim-label");
+    let tablet = tablet_control(&config.pad.pen_tablet, &state);
+    {
+        let state = state.clone();
+        let access = access.clone();
+        tablet.connect_selected_notify(move |_| {
+            access.set_label(&pen_access(&state.borrow().config.pad.pen_tablet));
+        });
+    }
+    row(&pad, "Tablet", "Whose pen the pad takes", &tablet);
+    pad.append(&access);
     content.append(&pad);
 
     let where_ = path.map_or_else(

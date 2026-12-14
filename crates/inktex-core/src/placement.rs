@@ -122,7 +122,10 @@ mod tests {
     #[test]
     fn large_fills_the_area_but_a_margin() {
         let p = Placement::large_in(AREA, CHROME);
-        let (mx, my) = ((1920.0 * LARGE_MARGIN) as i32, (1080.0 * LARGE_MARGIN) as i32);
+        let (mx, my) = (
+            (1920.0 * LARGE_MARGIN) as i32,
+            (1080.0 * LARGE_MARGIN) as i32,
+        );
         assert_eq!(p.canvas_width, 1920 - 2 * mx - CHROME.0);
         assert_eq!(p.canvas_height, 1080 - 2 * my - CHROME.1);
         assert_eq!((p.left, p.top), (mx, my));

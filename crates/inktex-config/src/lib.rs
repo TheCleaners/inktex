@@ -20,6 +20,8 @@
 //! pick_keys = true   # 1 to 9 and Enter insert a candidate, Escape closes the pad
 //! scribble_erases = true  # scribbling over ink erases it
 //! button_erases = true    # drawing with a pen's side button (or the right button) erases
+//! pen_capture = false # the open pad takes a tablet's pen: the whole tablet maps onto it
+//! pen_tablet = ""     # the tablet whose pen it takes (256c:0064); "": any external one
 //! ```
 
 use std::ffi::OsString;
@@ -79,6 +81,12 @@ pub struct Pad {
     /// or middle button) erases what it touches. A pen's eraser end always
     /// erases.
     pub button_erases: bool,
+    /// Whether the open pad reads a drawing tablet's pen itself and takes
+    /// it from the desktop, so the whole tablet maps onto the canvas.
+    pub pen_capture: bool,
+    /// The tablet whose pen the pad takes, as `vendor:product` in hex
+    /// (`256c:0064`); empty for any external tablet.
+    pub pen_tablet: String,
 }
 
 pub const DEFAULT_UNDO_SHORTCUT: &str = "<Control>z";
@@ -91,6 +99,8 @@ impl Default for Pad {
             pick_keys: true,
             scribble_erases: true,
             button_erases: true,
+            pen_capture: false,
+            pen_tablet: String::new(),
         }
     }
 }
@@ -150,6 +160,14 @@ impl Config {
                     ("pad", "scribble_erases") => set_bool(value, &mut config.pad.scribble_erases),
                     ("pad", "button_erases") => set_bool(value, &mut config.pad.button_erases),
                     ("pad", "pick_keys") => set_bool(value, &mut config.pad.pick_keys),
+                    ("pad", "pen_capture") => set_bool(value, &mut config.pad.pen_capture),
+                    ("pad", "pen_tablet") => match value.as_str().map(str::trim) {
+                        Some(t) if t.is_empty() || is_tablet_id(t) => {
+                            config.pad.pen_tablet = t.to_ascii_lowercase();
+                            true
+                        }
+                        _ => false,
+                    },
                     ("pad", "undo_shortcut") => match value.as_str().map(str::trim) {
                         Some(s) if s.is_empty() || Shortcut::parse(s).is_some() => {
                             config.pad.undo_shortcut = s.to_owned();
@@ -192,7 +210,9 @@ impl Config {
              undo_shortcut = {}\n\
              pick_keys = {}\n\
              scribble_erases = {}\n\
-             button_erases = {}\n",
+             button_erases = {}\n\
+             pen_capture = {}\n\
+             pen_tablet = {}\n",
             self.tex.scripts,
             self.tex.page_size,
             toml_string(model),
@@ -202,8 +222,17 @@ impl Config {
             self.pad.pick_keys,
             self.pad.scribble_erases,
             self.pad.button_erases,
+            self.pad.pen_capture,
+            toml_string(&self.pad.pen_tablet),
         )
     }
+}
+
+/// Whether `text` names a tablet: `vendor:product`, four hex digits each.
+fn is_tablet_id(text: &str) -> bool {
+    let hex4 = |s: &str| s.len() == 4 && s.chars().all(|c| c.is_ascii_hexdigit());
+    text.split_once(':')
+        .is_some_and(|(v, p)| hex4(v) && hex4(p))
 }
 
 /// The file's path for this process.
@@ -342,10 +371,13 @@ mod tests {
             "[tex]\nscripts = false\npage_size = 5\n\
              [recognition]\nmodel = \"texteller\"\ngpu = false\n\
              [pad]\nrecord = true\nundo_shortcut = \"<Alt>BackSpace\"\n\
-             scribble_erases = false\nbutton_erases = false\npick_keys = false\n",
+             scribble_erases = false\nbutton_erases = false\npick_keys = false\n\
+             pen_capture = true\npen_tablet = \"256C:0064\"\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(!c.pad.scribble_erases && !c.pad.button_erases && !c.pad.pick_keys);
+        assert!(c.pad.pen_capture);
+        assert_eq!(c.pad.pen_tablet, "256c:0064");
         assert_eq!(c.pad.undo_shortcut, "<Alt>BackSpace");
         assert!(!c.tex.scripts);
         assert_eq!(c.tex.page_size, 5);
@@ -358,10 +390,11 @@ mod tests {
     fn ignores_what_it_does_not_know_and_says_so() {
         let (c, warnings) = Config::parse(
             "[tex]\npage_size = 40\nscripts = \"yes\"\nfuture = 1\n[later]\nx = 1\n\
-             [recognition]\nmodel = \"  \"\n[pad]\nundo_shortcut = \"<Hyper>\"\n",
+             [recognition]\nmodel = \"  \"\n[pad]\nundo_shortcut = \"<Hyper>\"\npen_tablet = \"huion\"\n",
         );
         assert_eq!(c, Config::default());
-        assert_eq!(warnings.len(), 5, "{warnings:?}");
+        assert_eq!(warnings.len(), 6, "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.starts_with("pad.pen_tablet")));
         assert!(warnings.iter().any(|w| w.starts_with("pad.undo_shortcut")));
         assert!(warnings.iter().any(|w| w.starts_with("tex.page_size")));
         assert!(warnings.iter().any(|w| w.starts_with("later.x")));
@@ -402,6 +435,8 @@ mod tests {
         c.pad.scribble_erases = false;
         c.pad.button_erases = false;
         c.pad.pick_keys = false;
+        c.pad.pen_capture = true;
+        c.pad.pen_tablet = "256c:0064".into();
         assert_eq!(Config::parse(&c.to_toml()), (c, vec![]));
         assert_eq!(
             Config::parse(&Config::default().to_toml()),

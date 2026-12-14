@@ -124,6 +124,13 @@ def main():
                      what="scribbling turned off")
     checks.true("the scribble switch turns erasing by scribbling off",
                 "scribble_erases = false" in saved() and "button_erases = true" in saved())
+    # Past the side-button switch, the one that captures a tablet's pen.
+    for _ in range(2):
+        keys.key("Tab")
+    keys.key("space")
+    inktest.wait_for(lambda: "pen_capture = true" in saved(), what="pen capture turned on")
+    checks.true("the capture switch turns pen capture on",
+                "pen_capture = true" in saved() and "button_erases = true" in saved())
 
     # For looking at the window: INKTEX_TEST_SCREENSHOT=out.png (needs grim).
     shot = os.environ.get("INKTEX_TEST_SCREENSHOT")

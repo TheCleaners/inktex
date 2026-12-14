@@ -262,6 +262,19 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
   SetLarge(b large)             the large pad, remembered in pad.json; Place
                                 then gives the large placement, or the one
                                 the user left
+  GetPenNotice() -> (s notice)
+  signal PenNotice(s notice)
+      why the pen is not captured, while pen capture is on (inktex-core's
+      CaptureState::notice), or empty; the extension shows it in the empty
+      pad's status line
+  SetCanvas(i width, i height)  the canvas's size, which the captured pen
+                                maps the tablet onto (Place, Adjust and
+                                Remember also set it)
+  signal Pen(s kind, (dd) at, b erasing)
+      the captured pen (pad.pen_capture), in canvas coordinates: kind is
+      hover, down, move, up or leave. The extension draws the stroke and a
+      ring where the pen is; the stroke itself goes into the ink without
+      the extension
   GetState() -> (s status, s message, as candidates, aa(dd) strokes)
   Preview(as candidates) -> (as previews)
       each candidate as the pad shows it (inktex-core's preview)

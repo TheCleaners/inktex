@@ -102,7 +102,11 @@ pub fn eraser_stroke(ink: &SharedInk, points: Vec<Point>, eraser_end: bool) {
 /// candidate is being corrected it holds none.
 pub fn keys(ink: &SharedInk, correcting: bool) -> Vec<(String, Action)> {
     let settings = crate::settings().pad;
-    let pad = padkeys::Pad::of(&ink.borrow().session, crate::placement::pinned(), correcting);
+    let pad = padkeys::Pad::of(
+        &ink.borrow().session,
+        crate::placement::pinned(),
+        correcting,
+    );
     padkeys::keys(
         &pad,
         &padkeys::Settings {

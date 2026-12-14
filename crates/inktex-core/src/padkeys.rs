@@ -122,7 +122,9 @@ mod tests {
     };
 
     fn names(keys: &[(String, Action)]) -> Vec<String> {
-        keys.iter().map(|(k, a)| format!("{k}={}", a.name())).collect()
+        keys.iter()
+            .map(|(k, a)| format!("{k}={}", a.name()))
+            .collect()
     }
 
     #[test]
@@ -219,7 +221,12 @@ mod tests {
 
     #[test]
     fn action_names_round_trip() {
-        for a in [Action::Undo, Action::Choose(0), Action::Choose(8), Action::Close] {
+        for a in [
+            Action::Undo,
+            Action::Choose(0),
+            Action::Choose(8),
+            Action::Close,
+        ] {
             assert_eq!(Action::parse(&a.name()), Some(a));
         }
         for bad in ["", "choose", "choose x", "Undo", "clear"] {

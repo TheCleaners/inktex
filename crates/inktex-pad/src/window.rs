@@ -55,6 +55,12 @@ struct Pad {
     looks_erasing: bool,
     /// The keys taken from the application through the input method.
     claims: crate::claims::Claims,
+    /// The captured pen (the `pen_capture` setting), and where it hovers
+    /// over the canvas.
+    capture: Option<crate::pen::Capture>,
+    pen_at: Option<(f64, f64)>,
+    /// Why the pen is not captured, while capture is on and it is not.
+    pen_notice: Option<&'static str>,
 }
 
 type Shared = Rc<RefCell<Pad>>;
@@ -195,6 +201,9 @@ pub fn build(app: &gtk::Application) {
         erasing: None,
         looks_erasing: false,
         claims: crate::claims::Claims::default(),
+        capture: None,
+        pen_at: None,
+        pen_notice: None,
     }));
     OPEN.with(|o| *o.borrow_mut() = Rc::downgrade(&pad));
     if layer_shell {
@@ -212,22 +221,14 @@ pub fn build(app: &gtk::Application) {
     {
         let pad = pad.clone();
         drag.connect_drag_begin(move |g, x, y| {
-            let mut p = pad.borrow_mut();
             debug!("drag begin {x:.0} {y:.0}");
-            p.start = (x, y);
-            let t0 = *p.t0.get_or_insert(g.current_event_time());
-            p.current = vec![point(g, t0, x, y)];
-            p.erasing = eraser(g);
-            p.looks_erasing = p.erasing == Some(true)
-                || (p.erasing.is_some() && crate::settings().pad.button_erases);
-            if let Some(end) = p.erasing {
-                debug!(
-                    "eraser stroke ({})",
-                    if end { "eraser end" } else { "button" }
-                );
-            }
-            ink::pen_down(&p.ink);
-            p.canvas.queue_draw();
+            let first = {
+                let mut p = pad.borrow_mut();
+                p.start = (x, y);
+                let t0 = *p.t0.get_or_insert(g.current_event_time());
+                point(g, t0, x, y)
+            };
+            begin_stroke(&pad, first, eraser(g));
         });
     }
     {
@@ -242,23 +243,38 @@ pub fn build(app: &gtk::Application) {
     }
     {
         let pad = pad.clone();
-        drag.connect_drag_end(move |_, _, _| {
-            let (ink, stroke, erasing) = {
-                let mut p = pad.borrow_mut();
-                p.looks_erasing = false;
-                (
-                    p.ink.clone(),
-                    std::mem::take(&mut p.current),
-                    p.erasing.take(),
-                )
-            };
-            match erasing {
-                Some(eraser_end) => ink::eraser_stroke(&ink, stroke, eraser_end),
-                None => ink::add_stroke(&ink, stroke),
-            }
-        });
+        drag.connect_drag_end(move |_, _, _| end_stroke(&pad));
     }
     canvas.add_controller(drag);
+    {
+        let weak = Rc::downgrade(&pad);
+        let noticed = Rc::downgrade(&pad);
+        let capture = crate::pen::start(
+            move |event, axes| {
+                if let Some(pad) = weak.upgrade() {
+                    pen_event(&pad, event, axes);
+                }
+            },
+            move |state| {
+                let Some(pad) = noticed.upgrade() else { return };
+                // At start the pad is still being built: refreshed then.
+                let Ok(mut p) = pad.try_borrow_mut() else {
+                    return;
+                };
+                p.pen_notice = state.notice();
+                debug!("pen notice: {}", state.notice().unwrap_or_default());
+                drop(p);
+                refresh(&pad);
+            },
+        );
+        pad.borrow_mut().capture = capture;
+        // The pen goes back to the desktop as the pad closes.
+        let pad = pad.clone();
+        window.connect_close_request(move |_| {
+            pad.borrow_mut().capture = None;
+            glib::Propagation::Proceed
+        });
+    }
 
     {
         let ink = ink.clone();
@@ -376,6 +392,112 @@ fn key_pressed(pad: &Shared, action: inktex_core::padkeys::Action) {
         Action::Close => {
             let window = pad.borrow().window.clone();
             window.close();
+        }
+    }
+}
+
+/// A stroke starts at `first`; `eraser` as `eraser()` says.
+fn begin_stroke(pad: &Shared, first: Point, eraser: Option<bool>) {
+    let mut p = pad.borrow_mut();
+    p.current = vec![first];
+    p.erasing = eraser;
+    p.looks_erasing =
+        eraser == Some(true) || (eraser.is_some() && crate::settings().pad.button_erases);
+    if let Some(end) = eraser {
+        debug!(
+            "eraser stroke ({})",
+            if end { "eraser end" } else { "button" }
+        );
+    }
+    ink::pen_down(&p.ink);
+    p.canvas.queue_draw();
+}
+
+/// The stroke is done: ink, or an erasure.
+fn end_stroke(pad: &Shared) {
+    let (ink, stroke, erasing) = {
+        let mut p = pad.borrow_mut();
+        p.looks_erasing = false;
+        (
+            p.ink.clone(),
+            std::mem::take(&mut p.current),
+            p.erasing.take(),
+        )
+    };
+    if stroke.is_empty() {
+        return;
+    }
+    match erasing {
+        Some(eraser_end) => ink::eraser_stroke(&ink, stroke, eraser_end),
+        None => ink::add_stroke(&ink, stroke),
+    }
+}
+
+/// An event of the captured pen: the whole tablet maps onto the canvas.
+fn pen_event(
+    pad: &Shared,
+    event: inktex_core::tablet::PenEvent,
+    axes: &inktex_core::tablet::PenAxes,
+) {
+    use inktex_core::tablet::{Mapping, PenEvent};
+    let mapping = {
+        let p = pad.borrow();
+        Mapping::new(
+            axes,
+            (f64::from(p.canvas.width()), f64::from(p.canvas.height())),
+        )
+    };
+    let at = |x, y, t_ms, pressure| {
+        let (x, y) = mapping.canvas_point(x, y);
+        Point {
+            x,
+            y,
+            t_ms,
+            pressure,
+        }
+    };
+    match event {
+        PenEvent::Hover { x, y } => {
+            let mut p = pad.borrow_mut();
+            p.pen_at = mapping.on_canvas(x, y).then(|| mapping.canvas_point(x, y));
+            p.canvas.queue_draw();
+        }
+        PenEvent::Down {
+            x,
+            y,
+            pressure,
+            t_ms,
+            eraser,
+        } => {
+            let first = at(x, y, t_ms, pressure);
+            debug!("pen down {:.0} {:.0}", first.x, first.y);
+            pad.borrow_mut().pen_at = Some((first.x, first.y));
+            begin_stroke(pad, first, eraser);
+        }
+        PenEvent::Move {
+            x,
+            y,
+            pressure,
+            t_ms,
+        } => {
+            let mut p = pad.borrow_mut();
+            if !p.current.is_empty() {
+                let pt = at(x, y, t_ms, pressure);
+                p.pen_at = Some((pt.x, pt.y));
+                p.current.push(pt);
+                p.canvas.queue_draw();
+            }
+        }
+        PenEvent::Up => {
+            if let Some(last) = pad.borrow().current.last() {
+                debug!("pen up {:.0} {:.0}", last.x, last.y);
+            }
+            end_stroke(pad);
+        }
+        PenEvent::Leave => {
+            let mut p = pad.borrow_mut();
+            p.pen_at = None;
+            p.canvas.queue_draw();
         }
     }
 }
@@ -598,6 +720,13 @@ fn draw(pad: &Pad, cr: &gtk::cairo::Context, w: i32, h: i32) {
         cr.set_line_width(2.0 * inktex_core::erase::ERASER_RADIUS);
     }
     polyline(cr, &pad.current);
+    // The captured pen, hovering or drawing: a ring where it is.
+    if let Some((x, y)) = pad.pen_at {
+        cr.set_source_rgba(0.2, 0.4, 0.9, 0.7);
+        cr.set_line_width(1.5);
+        cr.arc(x, y, 5.0, 0.0, std::f64::consts::TAU);
+        let _ = cr.stroke();
+    }
 }
 
 fn polyline(cr: &gtk::cairo::Context, points: &[Point]) {
@@ -631,14 +760,14 @@ fn eraser(g: &gtk::GestureDrag) -> Option<bool> {
 
 /// Shows the session's state: status line and candidate buttons.
 fn refresh(pad: &Shared) {
-    let (status, candidates) = {
+    let (status, candidates, pen_notice) = {
         let p = pad.borrow();
         p.canvas.queue_draw();
         let ink = p.ink.borrow();
-        (ink.session.status(), ink.session.candidates())
+        (ink.session.status(), ink.session.candidates(), p.pen_notice)
     };
     let text = match &status {
-        Status::Empty => "Draw a formula".to_owned(),
+        Status::Empty => pen_notice.unwrap_or("Draw a formula").to_owned(),
         Status::Recognizing => "Recognizing…".to_owned(),
         Status::Ready => "Click a candidate to insert it".to_owned(),
         Status::Failed(e) => format!("Not recognized: {e}"),

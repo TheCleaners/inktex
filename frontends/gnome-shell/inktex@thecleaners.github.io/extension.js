@@ -198,6 +198,13 @@ class Pad {
         // and the ones held: action id -> [accelerator, action].
         this._keys = [];
         this._held = new Map();
+        this._penAt = null;
+        this._penStroke = null;
+        this._penErasing = false;
+        this._penSignal = 0;
+        this._penNoticeSignal = 0;
+        this._penNotice = '';
+        this._lastStatus = 'empty';
         this._shown = 0;
         this._eraser = null;
         this._acceleratorId = global.display.connect('accelerator-activated',
@@ -348,6 +355,12 @@ class Pad {
         this._signal = Gio.DBus.session.signal_subscribe(INK_NAME, INK_IFACE, 'Changed',
             INK_PATH, null, Gio.DBusSignalFlags.NONE,
             (_c, _s, _p, _i, _n, params) => this._update(params.deepUnpack()));
+        this._penNoticeSignal = Gio.DBus.session.signal_subscribe(INK_NAME, INK_IFACE,
+            'PenNotice', INK_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _s, _p, _i, _n, params) => this._setPenNotice(params.deepUnpack()[0]));
+        this._penSignal = Gio.DBus.session.signal_subscribe(INK_NAME, INK_IFACE, 'Pen',
+            INK_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _s, _p, _i, _n, params) => this._pen(params.deepUnpack()));
         this._keysSignal = Gio.DBus.session.signal_subscribe(INK_NAME, INK_IFACE, 'Keys',
             INK_PATH, null, Gio.DBusSignalFlags.NONE,
             (_c, _s, _p, _i, _n, params) => this._setKeys(params.deepUnpack()[0]));
@@ -364,6 +377,9 @@ class Pad {
         callInk('GetKeys', null, '(a(ss))')
             .then(reply => this._setKeys(reply.deepUnpack()[0]))
             .catch(e => debug(`no keys: ${e.message}`));
+        callInk('GetPenNotice', null, '(s)')
+            .then(reply => this._setPenNotice(reply.deepUnpack()[0]))
+            .catch(e => debug(`no pen notice: ${e.message}`));
         callInk('GetLarge', null, '(b)')
             .then(reply => {
                 [this._large.checked] = reply.deepUnpack();
@@ -395,6 +411,14 @@ class Pad {
             this._signal = 0;
             Gio.DBus.session.signal_unsubscribe(this._keysSignal);
             this._keysSignal = 0;
+            Gio.DBus.session.signal_unsubscribe(this._penSignal);
+            this._penSignal = 0;
+            Gio.DBus.session.signal_unsubscribe(this._penNoticeSignal);
+            this._penNoticeSignal = 0;
+            this._penNotice = '';
+            this._penAt = null;
+            this._penStroke = null;
+            this._canvasSent = null;
         }
         // The ink goes with the pad: the next one starts empty. With no
         // callback, the call asks for no answer.
@@ -464,6 +488,12 @@ class Pad {
         const [left, top, width, height] = placement;
         this._canvas.set_size(width, height);
         this.actor.set_position(m.monitor.x + left, m.monitor.y + top);
+        // The captured pen maps the tablet onto the canvas: its size.
+        if (width !== this._canvasSent?.[0] || height !== this._canvasSent?.[1]) {
+            this._canvasSent = [width, height];
+            callInk('SetCanvas', new GLib.Variant('(ii)', [width, height]))
+                .catch(e => debug(`no canvas size sent: ${e.message}`));
+        }
         this._reportSoon();
     }
 
@@ -553,6 +583,48 @@ class Pad {
         return GLib.SOURCE_REMOVE;
     }
 
+    /**
+     * The captured pen (inktex-pad reads the tablet itself, the
+     * pen_capture setting): where it is on the canvas, and the stroke it
+     * is drawing, which inktex-pad adds to the ink when it ends.
+     */
+    _pen([kind, [x, y], erasing]) {
+        if (kind === 'down' || kind === 'up')
+            debug(`pen ${kind} ${Math.round(x)} ${Math.round(y)}`);
+        if (kind === 'leave') {
+            this._penAt = null;
+        } else {
+            this._penAt = [x, y];
+            if (kind === 'down') {
+                this._penStroke = [[x, y]];
+                this._penErasing = erasing;
+            } else if (kind === 'move') {
+                this._penStroke?.push([x, y]);
+            } else if (kind === 'up') {
+                this._penStroke = null;
+            }
+        }
+        this._canvas.queue_repaint();
+    }
+
+    _statusText(status, message) {
+        if (status === 'failed')
+            return `Not recognized: ${message}`;
+        // While empty: why the pen is not captured, if capture is on.
+        if (status === 'empty' && this._penNotice)
+            return this._penNotice;
+        return STATUS_TEXT[status] ?? status;
+    }
+
+    /** Why the pen is not captured (inktex-pad), or empty. */
+    _setPenNotice(notice) {
+        this._penNotice = notice;
+        if (notice)
+            debug(`pen notice: ${notice}`);
+        if (!this._editing && this._lastStatus === 'empty')
+            this._status.text = this._statusText('empty', '');
+    }
+
     /** The keys to hold changed; the candidates' labels show them. */
     _setKeys(keys) {
         const labels = this._candidateList?.map((_l, i) => this._keyFor(i));
@@ -567,8 +639,8 @@ class Pad {
         this._strokes = strokes;
         this._canvas.queue_repaint();
         if (!this._editing) {
-            this._status.text = status === 'failed'
-                ? `Not recognized: ${message}` : STATUS_TEXT[status] ?? status;
+            this._lastStatus = status;
+            this._status.text = this._statusText(status, message);
         }
         // Candidates are shown once their previews are known: a button
         // whose label changed under the pointer would lose the click.
@@ -873,6 +945,23 @@ class Pad {
                 cr.setLineWidth(2 * ERASER_RADIUS);
             }
             polyline(cr, this._current);
+        }
+        if (this._penStroke) {
+            if (this._penErasing) {
+                cr.setSourceRGBA(0.85, 0.25, 0.25, 0.35);
+                cr.setLineWidth(2 * ERASER_RADIUS);
+            } else {
+                cr.setSourceRGB(0, 0, 0);
+                cr.setLineWidth(3);
+            }
+            polyline(cr, this._penStroke);
+        }
+        if (this._penAt) {
+            // The captured pen: a ring where it is.
+            cr.setSourceRGBA(0.2, 0.4, 0.9, 0.7);
+            cr.setLineWidth(1.5);
+            cr.arc(this._penAt[0], this._penAt[1], 5, 0, 2 * Math.PI);
+            cr.stroke();
         }
         cr.$dispose();
     }

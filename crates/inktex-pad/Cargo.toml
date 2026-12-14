@@ -14,6 +14,9 @@ zbus.workspace = true
 gtk4.workspace = true
 gtk4-layer-shell.workspace = true
 futures-core = "0.3"
+evdev = { version = "0.13", default-features = false }
+libc = "0.2"
+glib-unix = "0.22"
 serde.workspace = true
 serde_json.workspace = true
 

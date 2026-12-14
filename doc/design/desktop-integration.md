@@ -171,6 +171,33 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   the strokes. Mapping the tablet onto the pad itself would do better, but
   only the compositor can: sway (`map_to_region`) and KWin (`outputArea`)
   can, mutter cannot for external tablets.
+- **Pen capture** (`pad.pen_capture`): so that every desktop can map the
+  tablet onto the pad, the pad reads the tablet's pen devices itself
+  (evdev) and takes them with an exclusive grab (`EVIOCGRAB`) while it is
+  open. The whole tablet maps onto the canvas through a band of the
+  canvas's shape, centred, so writing is not stretched. Only the pen
+  devices are grabbed: the mouse and keyboard stay with the compositor,
+  so the pad's buttons and the candidates still take clicks. The kernel
+  ends the grab when the device is closed, so the pen comes back to the
+  desktop when the pad closes or its process dies. Every pen device of
+  the chosen tablet is grabbed, since some tablets report the pen through
+  more than one; screen tablets (`INPUT_PROP_DIRECT`) never are. Choosing
+  the devices, reading their events and the mapping are the core's
+  (`tablet.rs`); the pad opens the devices (`pen.rs`). The layer-shell pad
+  draws captured strokes as its own; under GNOME `inktex-pad --shell`
+  holds the devices and adds the strokes to the ink, and the extension
+  draws them live from `Ink1.Pen` signals and tells it the canvas size
+  (`Ink1.SetCanvas`). Opening the devices needs read access to
+  `/dev/input/event*`, which file permissions, a security module or a
+  sandbox may refuse.
+- **When the pen is not captured** it stays the desktop's and works as
+  without capture; the pad says why in its status line while empty: no
+  tablet, no access, held by another program, or unplugged
+  (`CaptureState`, decided in the core from what opening each device
+  gave). One pen device of the tablet captured is enough. While open, the
+  pad tries again every two seconds, so a tablet plugged back in or
+  access given takes effect at once. InkTeX Settings opens the devices
+  the same way (without taking them) to say whether the pad can.
 - **Settings:** the extension's settings button (`prefs.js`, run by GNOME's
   preferences host) starts InkTeX Settings (`inktex-settings`) through its
   desktop entry and closes; the settings themselves are not repeated in the
