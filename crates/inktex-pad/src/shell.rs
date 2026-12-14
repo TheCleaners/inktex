@@ -329,6 +329,14 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
         "GetUndoKey" => reply(conn, &header, &ink::undo_key(ink).unwrap_or_default()).await,
         "GetKeys" => reply(conn, &header, &shell_keys(ink)).await,
         "GetPinned" => reply(conn, &header, &crate::placement::pinned()).await,
+        "GetLarge" => reply(conn, &header, &crate::placement::large()).await,
+        "SetLarge" => match body.deserialize::<bool>() {
+            Ok(large) => {
+                crate::placement::set_large(large);
+                reply(conn, &header, &()).await
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
         "SetPinned" => match body.deserialize::<bool>() {
             Ok(pinned) => {
                 crate::placement::set_pinned(pinned);

@@ -71,7 +71,8 @@ one (each is numbered) and Enter the first, and Escape closes it unless
 pinned. Scribble over ink, or draw with the pen's
 side button or eraser end, to erase it. Right-click a candidate (or use
 the pen's side button) to correct its LaTeX before it goes in. Drag the grip along its top to move it
-and its bottom right corner to resize it; it remembers where you left it. To collect your handwriting as test data, turn on
+and its bottom right corner to resize it; it remembers where you left it.
+Its large-pad button fills most of the screen, to write bigger. To collect your handwriting as test data, turn on
 "Save formulas for testing" in InkTeX Settings (`inktex-settings`): the
 pad saves each formula you pick in `~/.local/share/inktex/recorded/` (see
 `inktex-pad(1)`). On GNOME, install InkTeX (GNOME lists only

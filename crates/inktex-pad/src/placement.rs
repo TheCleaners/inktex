@@ -1,6 +1,7 @@
 //! What the pad remembers, in `$XDG_STATE_HOME/inktex/pad.json`: where
-//! the user left it (position and canvas size) and whether they pinned it
-//! open. These are where the user left things, not settings. The rules
+//! the user left it (position and canvas size), whether they pinned it
+//! open, and whether they made it large (the large pad does not replace
+//! the size they left it at). These are where the user left things, not settings. The rules
 //! (limits, staying on screen) are the core's `inktex_core::placement`.
 
 use std::path::PathBuf;
@@ -20,6 +21,8 @@ struct Saved {
     canvas_height: Option<i32>,
     #[serde(default)]
     pinned: bool,
+    #[serde(default)]
+    large: bool,
 }
 
 impl Saved {
@@ -48,7 +51,11 @@ pub fn load(area: (i32, i32), chrome: (i32, i32)) -> Placement {
 }
 
 fn load_from(path: Option<PathBuf>, area: (i32, i32), chrome: (i32, i32)) -> Placement {
-    match read(path.as_deref()).placement() {
+    let saved = read(path.as_deref());
+    if saved.large {
+        return Placement::large_in(area, chrome);
+    }
+    match saved.placement() {
         Some(p) => p.fit(area, chrome),
         None => Placement::default_in(area, chrome),
     }
@@ -69,6 +76,10 @@ pub fn save(p: Placement) {
 
 fn save_to(path: &std::path::Path, p: Placement) {
     let mut saved = read(Some(path));
+    // Moved or resized while large: for now; the size left stays.
+    if saved.large {
+        return;
+    }
     saved.left = Some(p.left);
     saved.top = Some(p.top);
     saved.canvas_width = Some(p.canvas_width);
@@ -97,6 +108,25 @@ fn set_pinned_in(path: &std::path::Path, pinned: bool) {
     saved.pinned = pinned;
     if write(path, &saved) {
         debug!("pinned {pinned}");
+    }
+}
+
+/// Whether the user made the pad large.
+pub fn large() -> bool {
+    read(path().as_deref()).large
+}
+
+pub fn set_large(large: bool) {
+    if let Some(path) = path() {
+        set_large_in(&path, large);
+    }
+}
+
+fn set_large_in(path: &std::path::Path, large: bool) {
+    let mut saved = read(Some(path));
+    saved.large = large;
+    if write(path, &saved) {
+        debug!("large {large}");
     }
 }
 
@@ -175,5 +205,30 @@ mod tests {
         assert_eq!(first, Placement::default_in(area, chrome));
         assert!(still, "saving a placement keeps the pin");
         assert_eq!(back, p, "unpinning keeps the placement");
+    }
+
+    #[test]
+    fn large_leaves_the_size_the_user_left() {
+        let dir = std::env::temp_dir().join(format!("inktex-pad-large-{}", std::process::id()));
+        let path = dir.join("pad.json");
+        let (area, chrome) = ((1920, 1080), (12, 120));
+        let p = Placement {
+            left: 10,
+            top: 20,
+            canvas_width: 500,
+            canvas_height: 200,
+        };
+        save_to(&path, p);
+        set_large_in(&path, true);
+        let large = load_from(Some(path.clone()), area, chrome);
+        // Moved while large: not remembered.
+        save_to(&path, Placement { left: 99, ..large });
+        let still = load_from(Some(path.clone()), area, chrome);
+        set_large_in(&path, false);
+        let back = load_from(Some(path.clone()), area, chrome);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(large, Placement::large_in(area, chrome));
+        assert_eq!(still, large);
+        assert_eq!(back, p, "the size left before comes back");
     }
 }

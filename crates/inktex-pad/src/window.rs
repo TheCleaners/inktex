@@ -129,6 +129,14 @@ pub fn build(app: &gtk::Application) {
         .name("pin")
         .active(crate::placement::pinned())
         .build();
+    let large = gtk::ToggleButton::builder()
+        .icon_name("view-fullscreen-symbolic")
+        .tooltip_text("Large pad: write bigger")
+        .focus_on_click(false)
+        .can_focus(false)
+        .name("large")
+        .active(crate::placement::large())
+        .build();
     let close = tool_button("window-close-symbolic", "Close");
     let tools = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     tools.append(&status);
@@ -136,6 +144,7 @@ pub fn build(app: &gtk::Application) {
     tools.append(&undo);
     tools.append(&clear);
     tools.append(&pin);
+    tools.append(&large);
     tools.append(&close);
     let grip = handle("grip");
     let resize = handle("resize");
@@ -306,6 +315,16 @@ pub fn build(app: &gtk::Application) {
         });
     }
     {
+        let pad = pad.clone();
+        large.connect_toggled(move |b| {
+            crate::placement::set_large(b.is_active());
+            resize_for_large(&pad, b.is_active());
+        });
+    }
+    if !layer_shell && crate::placement::large() {
+        window.maximize();
+    }
+    {
         let pad = Rc::downgrade(&pad);
         ink::set_listener(&ink, move || {
             if let Some(pad) = pad.upgrade() {
@@ -460,6 +479,30 @@ fn place(pad: &Shared) {
     debug!("placed in {area:?} chrome {chrome:?}: {placement:?}");
     apply(&p, placement);
     p.placement = Some(placement);
+}
+
+/// The large pad turned on or off: the large placement, or the one the
+/// user left; an ordinary window is maximized instead.
+fn resize_for_large(pad: &Shared, large: bool) {
+    let mut p = pad.borrow_mut();
+    if !p.layer_shell {
+        if large {
+            p.window.maximize();
+        } else {
+            p.window.unmaximize();
+        }
+        return;
+    }
+    let Some((area, chrome)) = area_and_chrome(&p) else {
+        return;
+    };
+    let placement = crate::placement::load(area, chrome);
+    debug!("large {large}: {placement:?}");
+    apply(&p, placement);
+    p.placement = Some(placement);
+    drop(p);
+    let pad = pad.clone();
+    glib::timeout_add_local_once(Duration::from_millis(100), move || report_geometry(&pad));
 }
 
 /// A placement change by a drag: `Placement::moved` or `Placement::resized`.
@@ -835,7 +878,7 @@ fn report_geometry(pad: &Shared) {
     };
     let mut widgets: Vec<(String, gtk::Widget)> =
         vec![("canvas".into(), p.canvas.clone().upcast())];
-    for name in ["grip", "resize", "pin"] {
+    for name in ["grip", "resize", "pin", "large"] {
         if let Some(w) = find(window.upcast_ref(), name) {
             widgets.push((name.into(), w));
         }

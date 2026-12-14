@@ -124,6 +124,22 @@ def main():
         saved = json.load(f)
     checks.true(f"the placement is remembered: {saved}",
                 (saved["canvas_width"], saved["canvas_height"]) == (resized[2], resized[3]))
+
+    # The large pad fills the screen but a margin, to write bigger; turned
+    # off, the size left before comes back.
+    def large_saved():
+        with open(os.path.join(os.environ["XDG_STATE_HOME"], "inktex", "pad.json")) as f:
+            return json.load(f).get("large")
+    session.click("large")
+    inktest.wait_for(lambda: session.geometry("canvas")[2] * session.geometry("canvas")[3]
+                     > 1.5 * resized[2] * resized[3], what="the large canvas")
+    big = session.geometry("canvas")
+    checks.true(f"the large pad is much larger: {resized} to {big}",
+                large_saved() is True and log_has("shell", "inktex-shell: large true"))
+    session.click("large")
+    inktest.wait_for(lambda: near(session.geometry("canvas"), resized), what="the size left")
+    checks.true("turned off, the pad has the size it was left at",
+                large_saved() is False and near(session.geometry("canvas"), resized))
     before = last_text()
     keys.type("y")
     probe.until(text_is(before + "y"), "typing after moving the pad")

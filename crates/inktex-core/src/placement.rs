@@ -11,6 +11,8 @@
 pub const DEFAULT_CANVAS: (i32, i32) = (640, 220);
 /// The smallest canvas: room for a short formula.
 pub const MIN_CANVAS: (i32, i32) = (240, 100);
+/// The large pad's margin on each side, as a fraction of the area.
+pub const LARGE_MARGIN: f64 = 0.04;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placement {
@@ -30,6 +32,27 @@ impl Placement {
             canvas_height: DEFAULT_CANVAS.1,
         }
         .centred(area, chrome)
+    }
+
+    /// The large pad: the canvas as big as the area allows, leaving a
+    /// margin around the pad ([`LARGE_MARGIN`] of the area on each side),
+    /// centred. Writing larger uses more of a tablet mapped to the whole
+    /// screen, so strokes are bigger and the hand's jitter smaller beside
+    /// them.
+    pub fn large_in(area: (i32, i32), chrome: (i32, i32)) -> Placement {
+        let margin = |extent: i32| (extent as f64 * LARGE_MARGIN) as i32;
+        let (mx, my) = (margin(area.0), margin(area.1));
+        let fitted = Placement {
+            left: mx,
+            top: my,
+            canvas_width: area.0 - 2 * mx - chrome.0,
+            canvas_height: area.1 - 2 * my - chrome.1,
+        }
+        .fit(area, chrome);
+        Placement {
+            top: (area.1 - (fitted.canvas_height + chrome.1)).max(0) / 2,
+            ..fitted.centred(area, chrome)
+        }
     }
 
     fn centred(self, area: (i32, i32), chrome: (i32, i32)) -> Placement {
@@ -94,6 +117,22 @@ mod tests {
         assert_eq!((p.canvas_width, p.canvas_height), DEFAULT_CANVAS);
         assert_eq!(p.left, (1920 - 652) / 2);
         assert_eq!(p.top, 1080 - 220 - 120);
+    }
+
+    #[test]
+    fn large_fills_the_area_but_a_margin() {
+        let p = Placement::large_in(AREA, CHROME);
+        let (mx, my) = ((1920.0 * LARGE_MARGIN) as i32, (1080.0 * LARGE_MARGIN) as i32);
+        assert_eq!(p.canvas_width, 1920 - 2 * mx - CHROME.0);
+        assert_eq!(p.canvas_height, 1080 - 2 * my - CHROME.1);
+        assert_eq!((p.left, p.top), (mx, my));
+        assert_eq!(p, p.fit(AREA, CHROME), "inside the area");
+        // A tiny area still gets the smallest pad, at the top left.
+        let tiny = Placement::large_in((200, 150), CHROME);
+        assert_eq!(
+            (tiny.left, tiny.top, tiny.canvas_width, tiny.canvas_height),
+            (0, 0, MIN_CANVAS.0, MIN_CANVAS.1)
+        );
     }
 
     #[test]

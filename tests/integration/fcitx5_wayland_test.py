@@ -375,6 +375,31 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
                     and abs(saved["canvas_height"] - resized[3]) <= 3)
         canvas = resized
 
+        # The large pad fills the screen but a margin, to write bigger;
+        # turned off, the size left before comes back.
+        def toggle_large():
+            bx, by, bw, bh = geometry("large")
+            pad.forget()
+            keys.send(f"move {bx + bw // 2} {by + bh // 2}")
+            keys.send("down")
+            keys.send("up")
+
+        toggle_large()
+        line = pad.until(lambda line: line.startswith("inktex-pad: large true: "), "the large pad")
+        size = re.search(r"canvas_width: (\d+), canvas_height: (\d+)", line).groups()
+        big = pad.until(lambda line: line.startswith("inktex-pad: geometry canvas ")
+                        and line.split()[5:7] == list(size), "the large canvas")
+        big = [int(v) for v in big.split()[3:]]
+        checks.true(f"the large pad is much larger: {canvas} to {big}",
+                    big[2] * big[3] > 1.5 * canvas[2] * canvas[3]
+                    and pad_state().get("large") is True)
+        toggle_large()
+        pad.until(lambda line: line.startswith("inktex-pad: large false: "), "the pad back")
+        back = pad.until(lambda line: line == "inktex-pad: geometry canvas "
+                         + " ".join(map(str, canvas)), "the size left before")
+        checks.true("turned off, the pad has the size it was left at",
+                    pad_state().get("large") is False and back is not None)
+
     # The entry keeps the keyboard while the pad is open.
     before = last_text()
     keys.type("z")

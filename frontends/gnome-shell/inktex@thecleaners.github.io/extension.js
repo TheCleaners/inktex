@@ -251,6 +251,15 @@ class Pad {
                 .catch(e => this._failed(e));
         });
         tools.add_child(this._pin);
+        this._large = new St.Button({
+            name: 'large',
+            style_class: 'button inktex-pin',
+            can_focus: false,
+            toggle_mode: true,
+            child: new St.Icon({icon_name: 'view-fullscreen-symbolic', icon_size: 16}),
+        });
+        this._large.connect('clicked', () => this._setLarge(this._large.checked));
+        tools.add_child(this._large);
         tools.add_child(this._tool('window-close-symbolic', () => this.hide()));
         tools.add_child(this._resize);
 
@@ -355,6 +364,11 @@ class Pad {
         callInk('GetKeys', null, '(a(ss))')
             .then(reply => this._setKeys(reply.deepUnpack()[0]))
             .catch(e => debug(`no keys: ${e.message}`));
+        callInk('GetLarge', null, '(b)')
+            .then(reply => {
+                [this._large.checked] = reply.deepUnpack();
+            })
+            .catch(e => debug(`no large pad: ${e.message}`));
         callInk('GetPinned', null, '(b)')
             .then(reply => {
                 [this._pin.checked] = reply.deepUnpack();
@@ -420,6 +434,26 @@ class Pad {
         callInk('Place', new GLib.Variant('((ii)(ii))', [m.area, m.chrome]), '(iiii)')
             .then(reply => this._apply(reply.deepUnpack()))
             .catch(e => debug(`no placement: ${e.message}`));
+    }
+
+    /**
+     * The large pad on or off: inktex-pad remembers it, and placing the
+     * pad again gives the large placement or the one the user left.
+     */
+    async _setLarge(large) {
+        try {
+            await callInk('SetLarge', new GLib.Variant('(b)', [large]));
+            debug(`large ${large}`);
+            this._placement = null;
+            const m = this._measure();
+            if (!m)
+                return;
+            const reply = await callInk('Place',
+                new GLib.Variant('((ii)(ii))', [m.area, m.chrome]), '(iiii)');
+            this._apply(reply.deepUnpack());
+        } catch (e) {
+            this._failed(e);
+        }
     }
 
     _apply(placement) {
@@ -509,6 +543,7 @@ class Pad {
         if (!this.actor.visible)
             return GLib.SOURCE_REMOVE;
         const actors = [['canvas', this._canvas], ['grip', this._grip], ['pin', this._pin],
+            ['large', this._large],
             ['resize', this._resize], ...this._candidates.get_children().map(b => [b.name, b])];
         for (const [name, actor] of actors) {
             const [x, y] = actor.get_transformed_position();

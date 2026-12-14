@@ -258,6 +258,10 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
       sent with each Changed
   GetPinned() -> (b pinned)
   SetPinned(b pinned)           remembered in pad.json with the placement
+  GetLarge() -> (b large)
+  SetLarge(b large)             the large pad, remembered in pad.json; Place
+                                then gives the large placement, or the one
+                                the user left
   GetState() -> (s status, s message, as candidates, aa(dd) strokes)
   Preview(as candidates) -> (as previews)
       each candidate as the pad shows it (inktex-core's preview)

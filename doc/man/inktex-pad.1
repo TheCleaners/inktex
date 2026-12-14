@@ -140,6 +140,15 @@ bottom right to resize the canvas.
 The pad stays on the monitor, and remembers where you left it, also for
 the next time it opens.
 As an ordinary window, the pad is moved and resized like any other window.
+.PP
+The large-pad button beside the pin makes the canvas fill the monitor
+except a margin around the pad, to write bigger: with a tablet mapped to
+the whole screen, a larger canvas uses more of the tablet, so strokes are
+larger and the hand's jitter smaller beside them.
+Pressed again, it gives the pad back the size and place you left it at;
+moving or resizing the large pad does not change those.
+It is remembered like the pin.
+As an ordinary window, the large pad is the window maximized.
 .SS Keyboard focus
 The pad never takes the keyboard where the desktop allows it, so the
 application keeps the cursor while you draw:
@@ -207,6 +216,7 @@ The settings (see
 .TP
 .I $XDG_STATE_HOME/inktex/pad.json
 Where the pad was left, its canvas size, and whether it is pinned open
+or large
 .RI ( ~/.local/state/inktex/pad.json
 by default).
 .TP

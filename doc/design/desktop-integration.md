@@ -162,6 +162,15 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   `inktex-pad --shell` for the resulting placement (`Ink1.Adjust`), and
   the release remembers it (`Ink1.Remember`). The rules (staying on the
   monitor, size limits) are the core's, shared with the layer-shell pad.
+- **Large pad:** a toggle beside the pin makes the canvas fill the
+  monitor except a margin (`Placement::large_in`), and gives back the
+  placement the user left when turned off; moves and resizes while large
+  are not remembered. With a tablet mapped to the whole screen the pad's
+  size is how much of the tablet it uses: on a small pad the writing is
+  cramped into a strip of the tablet and the hand's jitter is large beside
+  the strokes. Mapping the tablet onto the pad itself would do better, but
+  only the compositor can: sway (`map_to_region`) and KWin (`outputArea`)
+  can, mutter cannot for external tablets.
 - **Settings:** the extension's settings button (`prefs.js`, run by GNOME's
   preferences host) starts InkTeX Settings (`inktex-settings`) through its
   desktop entry and closes; the settings themselves are not repeated in the
