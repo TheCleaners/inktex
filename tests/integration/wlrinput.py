@@ -7,10 +7,11 @@ one per line, and answers each with "ok":
     move X Y        pointer to an absolute position in output pixels
     down / up       left button
     right-down / right-up    right button
-    key NAME        press and release Escape, BackSpace, Tab, Return, space,
-                    Up or Down
+    key NAME        press and release a key uskeys.NAMED_KEYS names (Escape,
+                    Return, Delete, End, ...)
     ctrl NAME       the same with Control held
     type TEXT       type the rest of the line (US layout characters only)
+    hold NAME / release NAME    hold Shift or Control down, let it go
     quit
 
 One keyboard for the whole test, as a seat has: keys from several virtual
@@ -108,17 +109,21 @@ def main():
     print("ready", flush=True)
 
     t = 0
+    # Modifiers held down by "hold", until "release".
+    held = 0
+    modifier_keys = {"Shift": (uskeys.KEY_LEFTSHIFT, SHIFT_MASK),
+                     "Control": (uskeys.KEY_LEFTCTRL, CONTROL_MASK)}
 
     def press(code, shifted=False):
         nonlocal t
         if shifted:
             keyboard.key(t, uskeys.KEY_LEFTSHIFT, 1)
-            keyboard.modifiers(SHIFT_MASK, 0, 0, 0)
+            keyboard.modifiers(held | SHIFT_MASK, 0, 0, 0)
         keyboard.key(t, code, 1)
         keyboard.key(t, code, 0)
         if shifted:
             keyboard.key(t, uskeys.KEY_LEFTSHIFT, 0)
-            keyboard.modifiers(0, 0, 0, 0)
+            keyboard.modifiers(held, 0, 0, 0)
         display.roundtrip()
         time.sleep(uskeys.KEY_INTERVAL)
 
@@ -150,6 +155,11 @@ def main():
                 if stroke is None:
                     sys.exit(f"wlrinput: {ch!r} is not on a US keyboard")
                 press(*stroke)
+        elif cmd in ("hold", "release"):
+            code, mask = modifier_keys[rest]
+            held = held | mask if cmd == "hold" else held & ~mask
+            keyboard.key(t, code, 1 if cmd == "hold" else 0)
+            keyboard.modifiers(held, 0, 0, 0)
         elif cmd == "quit":
             break
         else:

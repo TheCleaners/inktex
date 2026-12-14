@@ -28,6 +28,7 @@ pub fn settings() -> inktex_config::Config {
 
 mod claims;
 mod dbus;
+mod formula;
 mod ink;
 mod pen;
 mod placement;

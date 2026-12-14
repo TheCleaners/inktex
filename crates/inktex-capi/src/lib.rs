@@ -163,6 +163,38 @@ pub unsafe extern "C" fn inktex_shortcut_matches(
     unsafe { self::shortcut(shortcut) }.is_some_and(|s| s.matches(keysym, modifiers(mods)))
 }
 
+/// Like `inktex_shortcut_matches`, also given the key's evdev code (an X
+/// keycode less 8): digits and Enter match by position, so `<Shift>1` is
+/// the 1 key with Shift whatever symbol the layout gives it.
+///
+/// # Safety
+/// `shortcut` is null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inktex_shortcut_matches_key(
+    shortcut: *const c_char,
+    keysym: u32,
+    keycode: u32,
+    mods: u32,
+) -> bool {
+    // SAFETY: see the function's contract.
+    unsafe { self::shortcut(shortcut) }
+        .is_some_and(|s| s.matches_key(keysym, keycode, modifiers(mods)))
+}
+
+/// Shift and Control after a key event (`mods` as they were before it):
+/// `INKTEX_MOD_SHIFT` and `INKTEX_MOD_CONTROL` bits, or -1 when the key is
+/// neither Shift nor Control.
+#[unsafe(no_mangle)]
+pub extern "C" fn inktex_held_after(keysym: u32, released: bool, mods: u32) -> i32 {
+    match inktex_core::padkeys::held_after(keysym, released, modifiers(mods)) {
+        Some((shift, control)) => {
+            (if shift { INKTEX_MOD_SHIFT } else { 0 }
+                | if control { INKTEX_MOD_CONTROL } else { 0 }) as i32
+        }
+        None => -1,
+    }
+}
+
 /// Feeds one key press: an X keysym and `INKTEX_MOD_*` bits. Returns
 /// whether TeX mode consumed the key; when it did not, the frontend passes
 /// the key on. Either way, text to commit first is in
@@ -458,6 +490,44 @@ mod tests {
                 0x7a,
                 INKTEX_MOD_CONTROL
             ));
+            // Shift+1 is "!" on a US layout: by position it is still 1.
+            let one = c"<Shift>1";
+            assert!(!inktex_shortcut_matches(
+                one.as_ptr(),
+                0x21,
+                INKTEX_MOD_SHIFT
+            ));
+            assert!(inktex_shortcut_matches_key(
+                one.as_ptr(),
+                0x21,
+                2,
+                INKTEX_MOD_SHIFT
+            ));
+            assert!(!inktex_shortcut_matches_key(
+                one.as_ptr(),
+                0x21,
+                3,
+                INKTEX_MOD_SHIFT
+            ));
+            assert!(!inktex_shortcut_matches_key(
+                std::ptr::null(),
+                0x21,
+                2,
+                INKTEX_MOD_SHIFT
+            ));
+            assert!(inktex_shortcut_matches_key(
+                z.as_ptr(),
+                0x7a,
+                44,
+                INKTEX_MOD_CONTROL
+            ));
         }
+        assert_eq!(inktex_held_after(0xffe1, false, 0), INKTEX_MOD_SHIFT as i32);
+        assert_eq!(
+            inktex_held_after(0xffe3, false, INKTEX_MOD_SHIFT),
+            (INKTEX_MOD_SHIFT | INKTEX_MOD_CONTROL) as i32
+        );
+        assert_eq!(inktex_held_after(0xffe1, true, INKTEX_MOD_SHIFT), 0);
+        assert_eq!(inktex_held_after(0x31, false, 0), -1);
     }
 }

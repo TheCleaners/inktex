@@ -130,6 +130,65 @@ Otherwise, when no input method is there to take it (InkTeX is not the
 active input method, or the framework does not support the pad yet), or
 on GNOME when no text field has the keyboard, the candidate is copied to
 the clipboard instead, and the pad says so.
+.SS Formulas as images
+With
+.B Shift
+held, clicking a candidate or pressing its key
+.RB ( Shift+1 \(en 9 ,
+.BR Shift+Enter )
+picks it as an image instead: the pad draws the formula and puts it on
+the clipboard as PNG, with SVG beside it when it can make one, and its
+LaTeX as text for applications that take text only.
+With
+.B Control
+and
+.B Shift
+held, it is only copied.
+With
+.B Shift
+alone it is also pasted into the application (as if you pressed
+.BR Ctrl+V )
+when the settings say so
+.RB ( inktex\-settings (1));
+by default it is only copied, to paste where you choose.
+While
+.B Shift
+is held, a small icon on each candidate shows that a click picks it as an
+image (a copy icon with
+.B Control
+too).
+The window pad has no keyboard, so the input method tells it when these
+keys are pressed; without one (no fcitx5 or IBus with InkTeX), the icon
+does not show.
+.PP
+The formula is drawn by LaTeX
+.RB ( latex ,
+.BR dvipng ,
+and
+.B dvisvgm
+for the SVG) when it is installed, or by MathJax
+.RB ( node
+with the
+.B mathjax\-full
+package) otherwise; the settings can name either one.
+LaTeX runs in a private temporary directory, without shell escape, able
+to read and write only there and in its own trees, for at most 15
+seconds, and formulas with commands that read or write files are not
+drawn at all.
+With neither installed, Shift picks as a plain click does.
+When a formula cannot be drawn (LaTeX rejects it), the pad says why and
+keeps the ink, to pick it as text.
+.PP
+The clipboard belongs to the program that put something on it: the
+window pad keeps running, hidden, after it closes, until another program
+takes the clipboard.
+On GNOME, GNOME Shell holds the image.
+Pasting needs a way to press
+.B Ctrl+V
+for the application: on GNOME the extension presses it; elsewhere the
+input method does, which fcitx5 cannot on Wayland (it passes keys on
+without their modifiers): there the image is only copied, and the pad
+says so.
 .SS Recording
 While
 .B Save formulas for testing
@@ -261,6 +320,22 @@ Print a usage summary and exit.
 .B INKTEX_DEBUG
 When set, print what the pad does (strokes, recognition, commits,
 recordings) to standard output.
+.TP
+.B INKTEX_MATHJAX
+The
+.B mathjax\-full
+directory, for drawing formulas with MathJax when it is not where the
+distribution puts it
+.RI ( /usr/share/nodejs/mathjax\-full ).
+.TP
+.B PATH
+Where
+.BR latex ,
+.BR dvipng ,
+.B dvisvgm
+and
+.B node
+are found.
 .TP
 .B XDG_DATA_HOME
 Where the recording directory is.

@@ -8,6 +8,7 @@
 //! being corrected the pad has the keyboard itself and holds none.
 
 use crate::session::InkSession;
+use crate::tex::Modifiers;
 
 /// What a held key does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +19,10 @@ pub enum Action {
     Clear,
     /// Insert candidate n (from 0).
     Choose(usize),
+    /// Candidate n as an image: copied, and pasted if the settings say so.
+    Image(usize),
+    /// Candidate n as an image, copied only.
+    CopyImage(usize),
     /// Close the pad; its ink goes with it.
     Close,
 }
@@ -30,6 +35,8 @@ impl Action {
             Action::Undo => "undo".to_owned(),
             Action::Clear => "clear".to_owned(),
             Action::Choose(n) => format!("choose {n}"),
+            Action::Image(n) => format!("image {n}"),
+            Action::CopyImage(n) => format!("copy image {n}"),
             Action::Close => "close".to_owned(),
         }
     }
@@ -39,10 +46,13 @@ impl Action {
             "undo" => Some(Action::Undo),
             "clear" => Some(Action::Clear),
             "close" => Some(Action::Close),
-            _ => name
-                .strip_prefix("choose ")
-                .and_then(|n| n.parse().ok())
-                .map(Action::Choose),
+            _ => {
+                let number = |prefix: &str| name.strip_prefix(prefix).and_then(|n| n.parse().ok());
+                number("choose ")
+                    .map(Action::Choose)
+                    .or_else(|| number("copy image ").map(Action::CopyImage))
+                    .or_else(|| number("image ").map(Action::Image))
+            }
         }
     }
 }
@@ -56,6 +66,10 @@ pub struct Settings<'a> {
     pub clear: &'a str,
     /// Whether 1 to 9, Enter and Escape pick candidates and close the pad.
     pub pick_keys: bool,
+    /// Whether candidates can be picked as images (a renderer is there):
+    /// then Shift with those keys picks one as an image, Control and Shift
+    /// copies it only.
+    pub images: bool,
 }
 
 /// What the pad is doing, as far as its keys are concerned.
@@ -111,10 +125,83 @@ pub fn keys(pad: &Pad, settings: &Settings) -> Vec<(String, Action)> {
     if pad.candidates > 0 {
         keys.push(("Return".to_owned(), Action::Choose(0)));
     }
+    if settings.images {
+        for (mods, action) in [
+            ("<Shift>", Action::Image as fn(usize) -> Action),
+            ("<Control><Shift>", Action::CopyImage),
+        ] {
+            for n in 0..pad.candidates.min(NUMBERED) {
+                keys.push((format!("{mods}{}", n + 1), action(n)));
+            }
+            if pad.candidates > 0 {
+                keys.push((format!("{mods}Return"), action(0)));
+            }
+        }
+    }
     if !pad.pinned {
         keys.push(("Escape".to_owned(), Action::Close));
     }
     keys
+}
+
+/// What picking a candidate does, by the modifiers held: Shift picks it as
+/// an image, Control and Shift copies the image only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Text,
+    Image,
+    CopyImage,
+}
+
+impl Pick {
+    /// From the modifiers held while clicking (or picking): plain text
+    /// unless images can be made.
+    pub fn of(shift: bool, control: bool, images: bool) -> Pick {
+        match (images && shift, control) {
+            (false, _) => Pick::Text,
+            (true, false) => Pick::Image,
+            (true, true) => Pick::CopyImage,
+        }
+    }
+
+    /// The action for candidate `index`.
+    pub fn action(self, index: usize) -> Action {
+        match self {
+            Pick::Text => Action::Choose(index),
+            Pick::Image => Action::Image(index),
+            Pick::CopyImage => Action::CopyImage(index),
+        }
+    }
+
+    /// Its name, for the pads to show (`image`, `copy image`), or empty.
+    pub fn name(self) -> &'static str {
+        match self {
+            Pick::Text => "",
+            Pick::Image => "image",
+            Pick::CopyImage => "copy image",
+        }
+    }
+}
+
+/// Shift and Control after a key event: frontends see the state from
+/// before the event, so a modifier key's own press or release is applied
+/// to it. `None` for keys that are no Shift or Control.
+pub fn held_after(keysym: u32, released: bool, before: Modifiers) -> Option<(bool, bool)> {
+    let (mut shift, mut control) = (before.shift, before.control);
+    match keysym {
+        // Shift_L, Shift_R
+        0xffe1 | 0xffe2 => shift = !released,
+        // Control_L, Control_R
+        0xffe3 | 0xffe4 => control = !released,
+        _ => return None,
+    }
+    Some((shift, control))
+}
+
+/// Whether an image picked with `action` is also pasted: Shift pastes
+/// when the setting says so, Control and Shift never does.
+pub fn pastes(action: Action, paste_images: bool) -> bool {
+    matches!(action, Action::Image(_)) && paste_images
 }
 
 /// The key that chooses candidate `index`, to label it with.
@@ -192,6 +279,7 @@ mod tests {
         undo: "<Control>z",
         clear: "<Control>Delete",
         pick_keys: true,
+        images: false,
     };
 
     fn names(keys: &[(String, Action)]) -> Vec<String> {
@@ -267,12 +355,68 @@ mod tests {
             undo: "",
             clear: "",
             pick_keys: false,
+            images: false,
         };
         assert_eq!(Button::Clear.tooltip(&off), "Clear the pad");
         assert_eq!(Button::Close.tooltip(&off), "Close");
         let all = tooltips(&ON);
         assert_eq!(all.len(), Button::ALL.len());
         assert!(all.iter().all(|(_, t)| !t.is_empty()));
+    }
+
+    #[test]
+    fn shift_picks_as_an_image_when_images_can_be_made() {
+        let images = Settings { images: true, ..ON };
+        let pad = Pad {
+            candidates: 2,
+            pinned: true,
+            ..Pad::default()
+        };
+        assert_eq!(
+            names(&keys(&pad, &images)),
+            [
+                "1=choose 0",
+                "2=choose 1",
+                "Return=choose 0",
+                "<Shift>1=image 0",
+                "<Shift>2=image 1",
+                "<Shift>Return=image 0",
+                "<Control><Shift>1=copy image 0",
+                "<Control><Shift>2=copy image 1",
+                "<Control><Shift>Return=copy image 0",
+            ]
+        );
+        assert!(
+            keys(&pad, &images)
+                .iter()
+                .all(|(k, _)| Shortcut::parse(k).is_some())
+        );
+        // The labels stay the plain digits.
+        assert_eq!(label(&keys(&pad, &images), 1), Some("2"));
+        // No renderer: no image keys, and Shift-clicks insert text.
+        assert!(!keys(&pad, &ON).iter().any(|(k, _)| k.contains("Shift")));
+        assert_eq!(Pick::of(true, false, false), Pick::Text);
+        assert_eq!(Pick::of(true, false, true).action(1), Action::Image(1));
+        assert_eq!(Pick::of(true, true, true).action(0), Action::CopyImage(0));
+        assert_eq!(Pick::of(false, true, true), Pick::Text);
+        assert!(pastes(Action::Image(0), true));
+        assert!(!pastes(Action::Image(0), false));
+        assert!(!pastes(Action::CopyImage(0), true));
+    }
+
+    #[test]
+    fn modifier_keys_change_what_is_held() {
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::NONE
+        };
+        assert_eq!(
+            held_after(0xffe1, false, Modifiers::NONE),
+            Some((true, false))
+        );
+        assert_eq!(held_after(0xffe4, false, shift), Some((true, true)));
+        assert_eq!(held_after(0xffe2, true, shift), Some((false, false)));
+        assert_eq!(held_after(0x31, false, shift), None, "not a modifier");
     }
 
     #[test]
@@ -346,11 +490,21 @@ mod tests {
             Action::Clear,
             Action::Choose(0),
             Action::Choose(8),
+            Action::Image(2),
+            Action::CopyImage(0),
             Action::Close,
         ] {
             assert_eq!(Action::parse(&a.name()), Some(a));
         }
-        for bad in ["", "choose", "choose x", "Undo", "Clear"] {
+        for bad in [
+            "",
+            "choose",
+            "choose x",
+            "Undo",
+            "Clear",
+            "image",
+            "copy image x",
+        ] {
             assert_eq!(Action::parse(bad), None, "{bad:?}");
         }
     }

@@ -131,6 +131,28 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   at small buttons is hard, and a tablet's buttons can be mapped to these
   keys by the desktop, so they also give the tablet's buttons something
   to do without InkTeX reading the tablet.
+- **Formulas as images:** with Shift, a click or a pick key takes a
+  candidate as an image; Control and Shift copy it only. The keys are
+  claimed like the others, matched by the key's position (its evdev
+  code) because Shift changes the symbol a digit types. The pad draws
+  the image (`inktex-pad/src/formula.rs`): LaTeX with dvipng and
+  dvisvgm in a private directory, without shell escape, with file access
+  limited to that directory and TeX's trees and a time limit; MathJax
+  under node otherwise. The core builds the document and refuses
+  formulas that could leave it (`formula.rs`). The window pad puts PNG,
+  SVG and the LaTeX on the clipboard and stays running, hidden, until
+  another program takes it; the extension puts the PNG on GNOME Shell's
+  clipboard. Pasting (a setting) is Control+V: from the extension's
+  virtual keyboard on GNOME, through `Frontend1.Paste` elsewhere, which
+  fcitx5's Wayland frontends cannot do (input-method-v1 and v2 forward
+  keys without their modifiers), so with fcitx5 on Wayland the image is
+  only copied.
+- **What Shift does, shown:** the window pad has no keyboard, so while it
+  claims keys the frontend signals Shift and Control
+  (`Frontend1.Modifiers`); the extension reads the keyboard's state now
+  and then while candidates are shown. A small icon on each candidate
+  appears; the buttons are never rebuilt for it, since a button
+  replaced under the pointer loses the click.
 - **Stroke points:** GTK delivers pointer motion once a frame, merging
   the events in between; the pad takes the merged positions from each
   event's history, so a stroke keeps every point the compositor sent,

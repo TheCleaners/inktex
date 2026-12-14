@@ -80,6 +80,12 @@ int main(void) {
     inktex_tex_free(t);
     inktex_tex_free(NULL);
     check("null handle", inktex_tex_candidate_count(NULL) == 0);
+    /* Shift+1 is "!" on a US layout; by its evdev code it is still 1. */
+    check("shift digit by position",
+          inktex_shortcut_matches_key("<Shift>1", '!', 2, INKTEX_MOD_SHIFT));
+    check("shift held after its press",
+          inktex_held_after(0xffe1, false, 0) == INKTEX_MOD_SHIFT);
+    check("other keys hold nothing", inktex_held_after('a', false, 0) == -1);
     settings(dir);
     char path[256];
     snprintf(path, sizeof path, "%s/inktex/config.toml", dir);

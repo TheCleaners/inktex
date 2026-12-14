@@ -188,17 +188,31 @@ impl Engine {
     async fn process_key_event(
         &mut self,
         keyval: u32,
-        _keycode: u32,
+        keycode: u32,
         state: u32,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<bool> {
+        // Shift and Control, while the pad has claims: it shows what a
+        // click will do. The keys still go to the application.
+        let held = self.focus.lock().expect("focus lock").modifiers_changed(
+            keyval,
+            state & keys::RELEASE_MASK != 0,
+            keys::modifiers(state),
+        );
+        if let Some((shift, control)) = held {
+            let session = self.focus.lock().expect("focus lock").session.clone();
+            if let Some(session) = session {
+                let emitter = SignalEmitter::new(&session, crate::frontend::OBJECT_PATH)?;
+                crate::frontend::Frontend::modifiers(&emitter, shift, control).await?;
+            }
+        }
         // A shortcut the pad claimed (undo while it has ink): taken from
         // the application, press and release, and signalled to the pad.
-        let claimed = self
-            .focus
-            .lock()
-            .expect("focus lock")
-            .claimed(keyval, keys::modifiers(state));
+        let claimed =
+            self.focus
+                .lock()
+                .expect("focus lock")
+                .claimed(keyval, keycode, keys::modifiers(state));
         if let Some(shortcut) = claimed {
             if state & keys::RELEASE_MASK == 0 {
                 crate::debug(format_args!("shortcut {shortcut} for the pad"));
@@ -364,10 +378,19 @@ impl Engine {
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn forward_key_event(
+    pub async fn forward_key_event(
         emitter: &SignalEmitter<'_>,
         keyval: u32,
         keycode: u32,
         state: u32,
     ) -> zbus::Result<()>;
+}
+
+impl Engine {
+    /// Control+V to the application, pressed and released: it pastes.
+    pub async fn paste(emitter: &SignalEmitter<'_>) -> zbus::Result<()> {
+        const V: (u32, u32) = (0x76, 47);
+        Self::forward_key_event(emitter, V.0, V.1, keys::CONTROL_MASK).await?;
+        Self::forward_key_event(emitter, V.0, V.1, keys::CONTROL_MASK | keys::RELEASE_MASK).await
+    }
 }

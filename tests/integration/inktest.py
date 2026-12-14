@@ -163,6 +163,39 @@ def show_logs_on_failure(*paths):
 _failed = [False]
 
 
+# Stand-ins for latex and dvipng, put first on the pad's PATH: the
+# formula drawn is logged, and the image is a 1x1 PNG. Tests need no TeX.
+FAKE_LATEX = """#!/bin/sh
+for a; do f="$a"; done
+cat "$f" >> "{log}"
+: > "${{f%.tex}}.dvi"
+"""
+FAKE_DVIPNG = """#!/bin/sh
+out=
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done
+printf '%s' '{png}' | base64 -d > "$out"
+"""
+PNG_1X1 = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA"
+           "60e6kgAAAABJRU5ErkJggg==")
+
+
+def fake_renderer(work):
+    """A directory with the stand-ins, and the file the formulas go to."""
+    bin_dir = os.path.join(work, "fakebin")
+    os.makedirs(bin_dir, exist_ok=True)
+    log = os.path.join(work, "latex.log")
+    open(log, "w").close()
+    for name, text in (("latex", FAKE_LATEX.format(log=log)),
+                       ("dvipng", FAKE_DVIPNG.format(png=PNG_1X1)),
+                       # Any real dvisvgm would fail on the empty DVI.
+                       ("dvisvgm", "#!/bin/sh\nexit 1\n")):
+        path = os.path.join(bin_dir, name)
+        with open(path, "w") as f:
+            f.write(text)
+        os.chmod(path, 0o755)
+    return bin_dir, log
+
+
 def fail(message):
     """Fails the test at once, printing the logs registered so far."""
     _failed[0] = True

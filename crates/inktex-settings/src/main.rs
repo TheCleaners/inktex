@@ -12,7 +12,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
-use inktex_config::Config;
+use inktex_config::{Config, Renderer};
 
 const APP_ID: &str = "org.inktex.Settings";
 
@@ -109,7 +109,14 @@ fn heading(text: &str) -> gtk::Label {
 }
 
 /// A setting: its title and explanation, and the control at the end.
-fn row(list: &gtk::ListBox, title: &str, subtitle: &str, control: &impl IsA<gtk::Widget>) {
+/// Returns where the text is, to add a note under it: a row of its own
+/// would be a row without a control, where Tab loses its way.
+fn row(
+    list: &gtk::ListBox,
+    title: &str,
+    subtitle: &str,
+    control: &impl IsA<gtk::Widget>,
+) -> gtk::Box {
     let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
     text.set_hexpand(true);
     let title = gtk::Label::builder().label(title).xalign(0.0).build();
@@ -145,6 +152,7 @@ fn row(list: &gtk::ListBox, title: &str, subtitle: &str, control: &impl IsA<gtk:
         .focusable(false)
         .build();
     list.append(&row);
+    text
 }
 
 fn list() -> gtk::ListBox {
@@ -216,6 +224,40 @@ fn pen_access(chosen: &str) -> String {
     }
 }
 
+/// Which program draws images with this setting, or that none can.
+fn renderer_notice(choice: Renderer) -> String {
+    let latex = on_path("latex") && on_path("dvipng");
+    let mathjax = on_path("node")
+        && std::env::var_os("INKTEX_MATHJAX")
+            .map(std::path::PathBuf::from)
+            .into_iter()
+            .chain(
+                [
+                    "/usr/share/nodejs/mathjax-full",
+                    "/usr/lib/node_modules/mathjax-full",
+                ]
+                .map(std::path::PathBuf::from),
+            )
+            .any(|d| d.join("js/mathjax.js").exists());
+    let drawn = match choice {
+        Renderer::Latex => latex.then_some("LaTeX"),
+        Renderer::MathJax => mathjax.then_some("MathJax"),
+        Renderer::Auto if latex => Some("LaTeX"),
+        Renderer::Auto => mathjax.then_some("MathJax"),
+    };
+    match drawn {
+        Some(name) => format!("Images are drawn with {name}."),
+        None => "Nothing can draw images: install LaTeX (latex and dvipng) or MathJax \
+                 (node and mathjax-full). Until then, Shift picks as usual."
+            .to_owned(),
+    }
+}
+
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
 /// The tablet whose pen is captured: any external one, or one of those
 /// connected; a chosen one not connected now stays chosen.
 fn tablet_control(chosen: &str, state: &Shared) -> gtk::DropDown {
@@ -246,6 +288,7 @@ const PAGES: &[(&str, &str)] = &[
     ("pad", "Drawing pad"),
     ("keys", "Keys"),
     ("tablet", "Tablet"),
+    ("images", "Images"),
 ];
 
 /// A page: its settings, one list after another, scrolling when long.
@@ -469,9 +512,54 @@ fn build(app: &gtk::Application, first_page: &str) {
             access.set_label(&pen_access(&state.borrow().config.pad.pen_tablet));
         });
     }
-    row(&tablet_list, "Tablet", "Whose pen the pad takes", &tablet);
-    tablet_list.append(&access);
+    row(&tablet_list, "Tablet", "Whose pen the pad takes", &tablet).append(&access);
     page(&stack, "tablet", &[&tablet_list]);
+
+    let images = list();
+    let renderers = gtk::DropDown::from_strings(&[
+        "Automatic",
+        "LaTeX (latex and dvipng)",
+        "MathJax (node and mathjax-full)",
+    ]);
+    let renderer_note = gtk::Label::builder()
+        .label(renderer_notice(config.images.renderer))
+        .xalign(0.0)
+        .wrap(true)
+        .name("renderer-notice")
+        .build();
+    renderer_note.add_css_class("dim-label");
+    renderers.set_selected(
+        Renderer::ALL
+            .iter()
+            .position(|r| *r == config.images.renderer)
+            .unwrap_or(0) as u32,
+    );
+    {
+        let state = state.clone();
+        let note = renderer_note.clone();
+        renderers.connect_selected_notify(move |d| {
+            let chosen = Renderer::ALL[(d.selected() as usize).min(Renderer::ALL.len() - 1)];
+            update(&state, |c| c.images.renderer = chosen);
+            note.set_label(&renderer_notice(chosen));
+        });
+    }
+    row(
+        &images,
+        "Drawn with",
+        "With Shift, clicking a candidate or pressing its key picks it as an image (PNG and \
+         SVG, with its LaTeX as text); with Control and Shift too, it is only copied. Automatic \
+         uses LaTeX when installed, MathJax otherwise",
+        &renderers,
+    )
+    .append(&renderer_note);
+    row(
+        &images,
+        "Paste images",
+        "Shift-picking also pastes the image into the application; off, it is only copied, to \
+         paste where you choose",
+        &switch(config.images.paste, &state, |c, on| c.images.paste = on),
+    );
+    page(&stack, "images", &[&images]);
 
     let where_ = path.map_or_else(
         || "Settings cannot be saved: neither XDG_CONFIG_HOME nor HOME is set.".to_owned(),

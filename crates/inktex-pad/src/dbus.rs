@@ -31,6 +31,8 @@ pub trait Recognizer {
 pub trait Frontend {
     /// Commits `text` to the input context the user is typing into.
     fn commit(&self, text: &str) -> zbus::Result<()>;
+    /// Pastes into it: sends it Control+V.
+    fn paste(&self) -> zbus::Result<()>;
 }
 
 /// Sends one region to the recognizer.
@@ -74,6 +76,12 @@ pub async fn recognize(
 pub async fn commit(conn: &zbus::Connection, text: &str) -> Result<(), String> {
     let proxy = FrontendProxy::new(conn).await.map_err(|e| e.to_string())?;
     proxy.commit(text).await.map_err(|e| e.to_string())
+}
+
+/// Pastes the clipboard into the input context the user is typing into.
+pub async fn paste(conn: &zbus::Connection) -> Result<(), String> {
+    let proxy = FrontendProxy::new(conn).await.map_err(|e| e.to_string())?;
+    proxy.paste().await.map_err(|e| e.to_string())
 }
 
 /// Resolves after `d`, on GLib's main loop.

@@ -30,6 +30,12 @@
 // While the pad has ink, its undo shortcut (a setting, Ctrl+Z by default)
 // undoes the last stroke: the extension holds the key only then, so with
 // an empty pad the application gets it.
+//
+// With Shift, a click or a pick key takes a candidate as an image, drawn
+// by inktex-pad: the extension puts the PNG on the clipboard and, if the
+// settings say so, pastes it with Ctrl+V from a virtual keyboard, as the
+// on-screen keyboard types. Control and Shift only copies it. While Shift
+// is held, a small icon on each candidate says so.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -132,7 +138,31 @@ function textFieldFocused(ms) {
  * A candidate as it reads, its LaTeX underneath when that differs, and the
  * key that inserts it, if one does.
  */
-function candidateLabel(shown, latex, key = null) {
+/** The icon on candidates while Shift picks them as images. */
+const PICK_ICONS = {image: 'image-x-generic-symbolic', 'copy image': 'edit-copy-symbolic'};
+
+/** How often Shift and Control are looked at, while they matter. */
+const MODIFIER_POLL_MS = 100;
+
+/** The badge's icon for this way of picking; invisible for text. */
+function showPick(badge, pick) {
+    badge.icon_name = PICK_ICONS[pick] ?? PICK_ICONS.image;
+    badge.opacity = pick ? 255 : 0;
+}
+
+/** The descendant of `actor` with this name. */
+function findNamed(actor, name) {
+    for (const child of actor.get_children()) {
+        if (child.name === name)
+            return child;
+        const found = findNamed(child, name);
+        if (found)
+            return found;
+    }
+    return null;
+}
+
+function candidateLabel(shown, latex, key = null, pick = '') {
     const outer = new St.BoxLayout({style_class: 'inktex-row'});
     if (key) {
         outer.add_child(new St.Label({
@@ -142,6 +172,14 @@ function candidateLabel(shown, latex, key = null) {
             y_align: Clutter.ActorAlign.START,
         }));
     }
+    // Always there, shown or not, so the button keeps its size.
+    const badge = new St.Icon({
+        name: 'pick',
+        style_class: 'inktex-pick',
+        y_align: Clutter.ActorAlign.START,
+    });
+    showPick(badge, pick);
+    outer.add_child(badge);
     const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
     box.add_child(new St.Label({style_class: 'inktex-preview', text: shown}));
     if (shown !== latex)
@@ -209,6 +247,11 @@ class Pad {
         this._penNotice = '';
         this._lastStatus = 'empty';
         this._shown = 0;
+        // Whether inktex-pad can draw images, and how a click picks now
+        // ('', 'image' or 'copy image').
+        this._images = false;
+        this._pick = '';
+        this._modifierPoll = 0;
         this._eraser = null;
         this._acceleratorId = global.display.connect('accelerator-activated',
             (_d, id) => {
@@ -353,6 +396,7 @@ class Pad {
         this.hide();
         this._tip.destroy();
         global.display.disconnect(this._acceleratorId);
+        this._keyboard = null;
         this.actor.destroy();
     }
 
@@ -390,6 +434,7 @@ class Pad {
     _keyPressed(accelerator, action) {
         debug(`${action} by key ${accelerator}`);
         const choose = /^choose (\d+)$/.exec(action);
+        const image = /^(copy )?image (\d+)$/.exec(action);
         if (action === 'undo')
             callInk('Undo').catch(e => this._failed(e));
         else if (action === 'clear')
@@ -398,6 +443,50 @@ class Pad {
             this.hide();
         else if (choose)
             this._choose(Number(choose[1]));
+        else if (image)
+            this._pickImage(Number(image[2]), Boolean(image[1]));
+    }
+
+    /** How a click picks a candidate with these modifiers held. */
+    _pickMode(mods) {
+        if (!this._images || !(mods & Clutter.ModifierType.SHIFT_MASK))
+            return '';
+        return mods & Clutter.ModifierType.CONTROL_MASK ? 'copy image' : 'image';
+    }
+
+    /**
+     * Follows Shift and Control while candidates are shown and images can
+     * be made: the shell sees no key events meant for the application, so
+     * it looks at the keyboard's state now and then.
+     */
+    _syncModifierPoll() {
+        const wanted = this.actor.visible && this._images &&
+            (this._candidateList?.length ?? 0) > 0;
+        if (wanted && !this._modifierPoll) {
+            this._modifierPoll = GLib.timeout_add(GLib.PRIORITY_DEFAULT, MODIFIER_POLL_MS,
+                () => {
+                    this._setPick(this._pickMode(global.get_pointer()[2]));
+                    return GLib.SOURCE_CONTINUE;
+                });
+        } else if (!wanted && this._modifierPoll) {
+            GLib.source_remove(this._modifierPoll);
+            this._modifierPoll = 0;
+            this._setPick('');
+        }
+    }
+
+    _setPick(pick) {
+        if (pick === this._pick)
+            return;
+        this._pick = pick;
+        debug(`pick mode ${pick || 'text'}`);
+        // Only the badges change: buttons replaced under the pointer would
+        // lose a click.
+        for (const button of this._candidates.get_children()) {
+            const badge = findNamed(button, 'pick');
+            if (badge)
+                showPick(badge, pick);
+        }
     }
 
     /** The key that inserts candidate `index`, if one does. */
@@ -440,6 +529,12 @@ class Pad {
         callInk('GetKeys', null, '(a(ss))')
             .then(reply => this._setKeys(reply.deepUnpack()[0]))
             .catch(e => debug(`no keys: ${e.message}`));
+        callInk('GetImages', null, '(b)')
+            .then(reply => {
+                [this._images] = reply.deepUnpack();
+                this._syncModifierPoll();
+            })
+            .catch(e => debug(`no images: ${e.message}`));
         callInk('GetTooltips', null, '(a(ss))')
             .then(reply => {
                 this._tips = new Map(reply.deepUnpack()[0]);
@@ -474,6 +569,7 @@ class Pad {
         this.actor.remove_all_transitions();
         this.actor.hide();
         this._syncKeys();
+        this._syncModifierPoll();
         global.compositor.enable_unredirect();
         if (this._signal) {
             Gio.DBus.session.signal_unsubscribe(this._signal);
@@ -747,13 +843,16 @@ class Pad {
                 // A side button (a pen's, or the right mouse button)
                 // corrects the candidate instead of inserting it.
                 button_mask: St.ButtonMask.ONE | St.ButtonMask.TWO | St.ButtonMask.THREE,
-                child: candidateLabel(previews[i] ?? latex, latex, this._keyFor(i)),
+                child: candidateLabel(previews[i] ?? latex, latex, this._keyFor(i), this._pick),
             });
             button.connect('clicked', (_b, clicked) => {
-                if (clicked === Clutter.BUTTON_PRIMARY)
-                    this._choose(i);
-                else
+                const pick = this._pickMode(global.get_pointer()[2]);
+                if (clicked !== Clutter.BUTTON_PRIMARY)
                     this._startCorrecting(i);
+                else if (pick)
+                    this._pickImage(i, pick === 'copy image');
+                else
+                    this._choose(i);
             });
             this._candidates.add_child(button);
         });
@@ -770,6 +869,7 @@ class Pad {
         if (status !== null)
             debug(`status ${status} candidates ${JSON.stringify(candidates)}`);
         debug(`keys ${JSON.stringify(candidates.map((_l, i) => this._keyFor(i)).filter(k => k))}`);
+        this._syncModifierPoll();
         this._reportSoon();
     }
 
@@ -843,6 +943,50 @@ class Pad {
         } catch (e) {
             this._failed(e);
         }
+    }
+
+    /**
+     * Candidate `index` as an image: inktex-pad draws it; the PNG goes on
+     * the clipboard and, unless `copyOnly` or the settings say not to, is
+     * pasted with Ctrl+V.
+     */
+    async _pickImage(index, copyOnly) {
+        this._status.text = 'Drawing the formula…';
+        try {
+            const reply = await callInk('PickImage',
+                new GLib.Variant('(ub)', [index, copyOnly]), '(sayaybbs)');
+            const [latex, png, _svg, paste, closes, error] = reply.deepUnpack();
+            if (error || png.length === 0) {
+                this._status.text = `Not drawn: ${error}`;
+                debug(`image not drawn: ${error}`);
+                return;
+            }
+            St.Clipboard.get_default().set_content(St.ClipboardType.CLIPBOARD,
+                'image/png', new GLib.Bytes(png));
+            debug(`copied image of ${JSON.stringify(latex)}: ${png.length} bytes`);
+            // Into the focused window, text field or not (an image editor).
+            const pasted = paste && this._paste();
+            this._inserted(closes);
+            this._status.text = pasted
+                ? 'Pasted as an image'
+                : 'Copied as an image: paste it with Ctrl+V';
+        } catch (e) {
+            this._failed(e);
+        }
+    }
+
+    /** Ctrl+V from a virtual keyboard, as the on-screen keyboard types. */
+    _paste() {
+        const seat = global.stage.context.get_backend().get_default_seat();
+        this._keyboard ??= seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        const time = GLib.get_monotonic_time();
+        const {PRESSED, RELEASED} = Clutter.KeyState;
+        this._keyboard.notify_keyval(time, Clutter.KEY_Control_L, PRESSED);
+        this._keyboard.notify_keyval(time, Clutter.KEY_v, PRESSED);
+        this._keyboard.notify_keyval(time, Clutter.KEY_v, RELEASED);
+        this._keyboard.notify_keyval(time, Clutter.KEY_Control_L, RELEASED);
+        debug('pasted');
+        return true;
     }
 
     /** The canvas glows and fades back; the pad fades out unless pinned. */

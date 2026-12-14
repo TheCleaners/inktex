@@ -103,6 +103,18 @@ the whole tablet maps onto the canvas (see
 Whose pen the pad takes: any tablet, or one of those connected.
 The line under it says whether the pad can read that tablet's pen, or
 why not.
+.SS Images
+.TP
+.B Drawn with
+What draws a candidate picked as an image (with Shift; see
+.BR inktex\-pad (1)):
+.B Automatic
+uses LaTeX when it is installed and MathJax otherwise.
+The line under it says which one draws images, or that none can.
+.TP
+.B Paste images
+Picking with Shift also pastes the image into the application.
+Off, it is only copied; Control and Shift only copy either way.
 .SH SETTINGS FILE
 The settings are in
 .IR $XDG_CONFIG_HOME/inktex/config.toml ,
@@ -131,6 +143,10 @@ scribble_erases = true  # scribbling over ink erases it
 button_erases = true    # side buttons (right, middle) erase
 pen_capture = false   # the open pad takes a tablet's pen
 pen_tablet = ""       # whose pen, "256c:0064"; "": any tablet
+.sp
+[images]
+renderer = "auto"     # auto, latex or mathjax
+paste = false         # Shift\-picking pastes the image too
 .EE
 .RE
 .PP
@@ -146,8 +162,9 @@ Open on
 .BR typing ,
 .BR recognition ,
 .BR pad ,
-.BR keys " or"
-.BR tablet .
+.BR keys ,
+.BR tablet " or"
+.BR images .
 If the window is already open, it shows that page.
 .TP
 .B \-\-version

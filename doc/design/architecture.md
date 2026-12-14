@@ -210,7 +210,21 @@ org.inktex.Frontend1            (bus name org.inktex.Frontend, object
       the keys that pick candidates, Escape.
       errors: org.inktex.Frontend1.Error.InvalidShortcut
   signal ShortcutPressed(s shortcut)
-      a claimed shortcut was pressed (as the caller wrote it)
+      a claimed shortcut was pressed (as the caller wrote it). Digits and
+      Enter match by their key's position (its evdev code), so
+      `<Shift>1` is the 1 key with Shift whatever the layout makes of it
+      (inktex-core's Shortcut::matches_key)
+  signal Modifiers(b shift, b control)
+      Shift or Control was pressed or released, while the caller has
+      claims (inktex-core's padkeys::held_after); the window pad, which
+      has no keyboard, shows from it that a click picks a candidate as an
+      image. When the claims end, the frontend forgets what it said
+  Paste()
+      presses Control+V for the focused input context (the window pad
+      pastes an image it put on the clipboard)
+      errors: org.inktex.Frontend1.Error.NoTarget when no input context
+              has focus; org.inktex.Frontend1.Error.NotSupported when its
+              connection cannot send modifiers (fcitx5's Wayland frontends)
   sketch, for later:
   signal TargetChanged(b has_target)
   OpenPad()                     the frontend's hotkey or menu opens the pad
@@ -249,11 +263,23 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
       action (inktex-core's padkeys): `undo` (the undo shortcut, while the
       pad has ink or after an erasure that emptied it), `clear` (the clear
       shortcut, while the pad has ink), `choose N` (1 to 9
-      and Return, while candidates are shown), `close` (Escape, while the
+      and Return, while candidates are shown), `image N` and `copy image N`
+      (the same keys with Shift, or Control and Shift, when a renderer is
+      installed), `close` (Escape, while the
       pad is not pinned). Pressed, the extension calls Undo or Clear, inserts
-      candidate N as a click does, or closes the pad; it holds none while
+      candidate N as a click does, picks it as an image (PickImage), or
+      closes the pad; it holds none while
       a candidate is being corrected. Sent with each Changed, and when the
       pin changes
+  PickImage(u index, b copy_only)
+      -> (s latex, ay png, ay svg, b paste, b closes, s error)
+      draws candidate index as an image (LaTeX or MathJax, the setting)
+      and takes it as Pick does; the extension puts the PNG on the
+      clipboard, and presses Ctrl+V when paste (not copy_only, and the
+      setting on). svg is empty when none was made; error says why
+      nothing was drawn, and the ink stays
+  GetImages() -> (b)             whether a renderer is installed: Shift
+                                 then picks candidates as images
   GetUndoKey() -> (s shortcut)
   signal UndoKey(s shortcut)
       the undo shortcut alone, or empty, for an extension from before Keys;

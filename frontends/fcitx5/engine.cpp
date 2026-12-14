@@ -138,6 +138,30 @@ void FrontendService::claim(const std::vector<std::string> &shortcuts) {
     engine_->claim(currentMessage()->sender(), shortcuts);
 }
 
+void FrontendService::paste() { engine_->pasteFromPad(); }
+
+void Engine::pasteFromPad() {
+    auto *ic = instance_->lastFocusedInputContext();
+    if (!ic || !ic->hasFocus()) {
+        throw fcitx::dbus::MethodCallError(
+            "org.inktex.Frontend1.Error.NoTarget",
+            "no input context to paste into");
+    }
+    // The Wayland frontends (input-method-v1 and v2) forward keys without
+    // their modifiers: Control+V would arrive as a v.
+    const auto frontend = ic->frontendName();
+    if (frontend.starts_with("wayland")) {
+        throw fcitx::dbus::MethodCallError(
+            "org.inktex.Frontend1.Error.NotSupported",
+            "this input method connection cannot send Control+V");
+    }
+    INKTEX_DEBUG() << "pad paste to " << ic->program() << " (" << frontend << ")";
+    // v with Control; its X keycode is evdev KEY_V (47) plus 8.
+    const fcitx::Key key(FcitxKey_v, fcitx::KeyState::Ctrl, 47 + 8);
+    ic->forwardKey(key, false);
+    ic->forwardKey(key, true);
+}
+
 void Engine::claim(const std::string &owner,
                    const std::vector<std::string> &shortcuts) {
     for (const auto &s : shortcuts) {
@@ -152,6 +176,11 @@ void Engine::claim(const std::string &owner,
     if (shortcuts.empty()) {
         claims_.erase(owner);
         claimWatches_.erase(owner);
+        // Without claims the pad is told nothing, and forgets what it was
+        // told: the next claims start from nothing held.
+        if (claims_.empty()) {
+            padModifiers_ = 0;
+        }
         return;
     }
     claims_[owner] = shortcuts;
@@ -177,9 +206,20 @@ void Engine::claimedKey(fcitx::KeyEvent &event) {
     const auto key = event.rawKey();
     const auto sym = static_cast<std::uint32_t>(key.sym());
     const auto mods = modifiers(key.states());
+    // Shift and Control: the pad shows what a click will do. The keys
+    // still go on to the application.
+    if (const auto held = inktex_held_after(sym, event.isRelease(), mods);
+        held >= 0 && held != padModifiers_) {
+        padModifiers_ = held;
+        service_.modifiersChanged((held & INKTEX_MOD_SHIFT) != 0,
+                                  (held & INKTEX_MOD_CONTROL) != 0);
+    }
+    // X keycodes are evdev codes plus 8: digits and Enter match by
+    // position, whatever Shift makes of them.
+    const auto code = key.code() >= 8 ? static_cast<std::uint32_t>(key.code() - 8) : 0;
     for (const auto &[owner, shortcuts] : claims_) {
         for (const auto &s : shortcuts) {
-            if (inktex_shortcut_matches(s.c_str(), sym, mods)) {
+            if (inktex_shortcut_matches_key(s.c_str(), sym, code, mods)) {
                 // Press and release both: the application sees neither.
                 if (!event.isRelease()) {
                     INKTEX_DEBUG() << "shortcut " << s << " for the pad";

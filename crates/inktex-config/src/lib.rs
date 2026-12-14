@@ -23,6 +23,10 @@
 //! button_erases = true    # drawing with a pen's side button (or the right button) erases
 //! pen_capture = false # the open pad takes a tablet's pen: the whole tablet maps onto it
 //! pen_tablet = ""     # the tablet whose pen it takes (256c:0064); "": any external one
+//!
+//! [images]
+//! renderer = "auto"   # draws formulas as images: auto, latex, mathjax
+//! paste = false       # Shift-picking pastes the image too, not only copies it
 //! ```
 
 use std::ffi::OsString;
@@ -54,6 +58,42 @@ pub struct Config {
     pub tex: TexConfig,
     pub recognition: Recognition,
     pub pad: Pad,
+    pub images: Images,
+}
+
+/// What draws a formula as an image, when a candidate is picked as one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Renderer {
+    /// LaTeX when it is installed, MathJax otherwise.
+    #[default]
+    Auto,
+    Latex,
+    MathJax,
+}
+
+impl Renderer {
+    pub const ALL: [Renderer; 3] = [Renderer::Auto, Renderer::Latex, Renderer::MathJax];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Renderer::Auto => "auto",
+            Renderer::Latex => "latex",
+            Renderer::MathJax => "mathjax",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Renderer> {
+        Renderer::ALL.into_iter().find(|r| r.name() == name)
+    }
+}
+
+/// Candidates picked as images (Shift with a click or a key).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Images {
+    pub renderer: Renderer,
+    /// Whether picking with Shift also pastes the image into the
+    /// application; Control and Shift only copies it either way.
+    pub paste: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -120,6 +160,7 @@ impl Default for Config {
                 gpu: true,
             },
             pad: Pad::default(),
+            images: Images::default(),
         }
     }
 }
@@ -162,6 +203,14 @@ impl Config {
                         None => false,
                     },
                     ("recognition", "gpu") => set_bool(value, &mut config.recognition.gpu),
+                    ("images", "renderer") => match value.as_str().and_then(Renderer::parse) {
+                        Some(r) => {
+                            config.images.renderer = r;
+                            true
+                        }
+                        None => false,
+                    },
+                    ("images", "paste") => set_bool(value, &mut config.images.paste),
                     ("pad", "record") => set_bool(value, &mut config.pad.record),
                     ("pad", "scribble_erases") => set_bool(value, &mut config.pad.scribble_erases),
                     ("pad", "button_erases") => set_bool(value, &mut config.pad.button_erases),
@@ -226,7 +275,11 @@ impl Config {
              scribble_erases = {}\n\
              button_erases = {}\n\
              pen_capture = {}\n\
-             pen_tablet = {}\n",
+             pen_tablet = {}\n\
+             \n\
+             [images]\n\
+             renderer = {}\n\
+             paste = {}\n",
             self.tex.scripts,
             self.tex.page_size,
             toml_string(model),
@@ -239,6 +292,8 @@ impl Config {
             self.pad.button_erases,
             self.pad.pen_capture,
             toml_string(&self.pad.pen_tablet),
+            toml_string(self.images.renderer.name()),
+            self.images.paste,
         )
     }
 }
@@ -408,10 +463,11 @@ mod tests {
         let (c, warnings) = Config::parse(
             "[tex]\npage_size = 40\nscripts = \"yes\"\nfuture = 1\n[later]\nx = 1\n\
              [recognition]\nmodel = \"  \"\n[pad]\nundo_shortcut = \"<Hyper>\"\npen_tablet = \"huion\"\n\
-             clear_shortcut = \"<Hyper>x\"\n",
+             clear_shortcut = \"<Hyper>x\"\n[images]\nrenderer = \"mathml\"\n",
         );
         assert_eq!(c, Config::default());
-        assert_eq!(warnings.len(), 7, "{warnings:?}");
+        assert_eq!(warnings.len(), 8, "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.starts_with("images.renderer")));
         assert!(warnings.iter().any(|w| w.starts_with("pad.clear_shortcut")));
         assert!(warnings.iter().any(|w| w.starts_with("pad.pen_tablet")));
         assert!(warnings.iter().any(|w| w.starts_with("pad.undo_shortcut")));
@@ -457,6 +513,8 @@ mod tests {
         c.pad.pick_keys = false;
         c.pad.pen_capture = true;
         c.pad.pen_tablet = "256c:0064".into();
+        c.images.renderer = Renderer::MathJax;
+        c.images.paste = true;
         assert_eq!(Config::parse(&c.to_toml()), (c, vec![]));
         assert_eq!(
             Config::parse(&Config::default().to_toml()),

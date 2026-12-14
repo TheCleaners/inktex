@@ -80,6 +80,12 @@ class RemoteDesktop:
             self._keycode(uskeys.KEY_LEFTSHIFT, False)
         time.sleep(uskeys.KEY_INTERVAL)
 
+    def hold(self, name, pressed=True):
+        """Holds Shift or Control down (pressed), or lets it go."""
+        code = {"Shift": uskeys.KEY_LEFTSHIFT, "Control": uskeys.KEY_LEFTCTRL}[name]
+        self._keycode(code, pressed)
+        time.sleep(uskeys.KEY_INTERVAL)
+
     def ctrl(self, ch):
         """Ctrl and the key for `ch` (a character, or a name: Delete)."""
         code = uskeys.KEYCODES.get(ch) or uskeys.NAMED_KEYS[ch]
@@ -141,12 +147,16 @@ class Session:
         # The pad reads its captured pen from here (once there is a pipe,
         # and the settings turn capture on).
         self.pen_pipe = os.path.join(work, "test-pen")
+        # Formulas picked as images are drawn by stand-ins for latex and
+        # dvipng; self.latex_log has what they were given.
+        fake_bin, self.latex_log = inktest.fake_renderer(work)
         for name, command, log in [
                 ("org.inktex.Recognizer", f"{recognizer} serve --backend stub", "recognizer"),
                 ("org.inktex.Ink", f"{pad_bin} --shell", "ink")]:
             wrapper = os.path.join(work, f"{name}.sh")
             with open(wrapper, "w") as f:
                 f.write(f"#!/bin/sh\nINKTEX_DEBUG=1 INKTEX_TEST_PEN={self.pen_pipe} "
+                        f"PATH={fake_bin}:\"$PATH\" "
                         f"exec {command} >>{logs[log]} 2>&1\n")
             os.chmod(wrapper, 0o755)
             with open(os.path.join(services, f"{name}.service"), "w") as f:
@@ -352,6 +362,16 @@ class Session:
             return any("inktex-shell: geometry candidate0 " in line for line in lines[ready:])
         inktest.wait_for(laid_out, what="the candidates laid out")
         return self.log_lines("shell", "inktex-shell: status ready")[-1]
+
+    def alternatives_ready(self):
+        """Waits for a stroke's candidates with the alternatives that follow
+        its first answer, laid out: clicked before they come, a candidate
+        could be replaced under the pointer."""
+        inktest.wait_for(
+            lambda: any("alternative" in line for line in
+                        self.log_lines("shell", "inktex-shell: status ready")[-1:]),
+            timeout=30, what="the alternatives")
+        self.candidates_ready(len(self.log_lines("shell", "inktex-shell: status ready")))
 
     def click(self, name):
         bx, by, bw, bh = self.geometry(name)

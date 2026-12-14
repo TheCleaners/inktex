@@ -6,7 +6,9 @@
 //!
 //! The window pad claims shortcuts while it has ink (undo): the engines
 //! take those keys from the application and the service signals them to
-//! the pad. A claim ends when the pad releases it or leaves the bus.
+//! the pad. A claim ends when the pad releases it or leaves the bus. While
+//! there are claims, the service also signals Shift and Control being
+//! pressed and released, so the pad can show what a click will do.
 
 use std::sync::{Arc, Mutex};
 
@@ -42,6 +44,8 @@ pub struct Focus {
     /// Shortcuts claimed by the pad: its bus name, the shortcut as
     /// written, and parsed.
     claims: Vec<(String, String, Shortcut)>,
+    /// Shift and Control as last signalled to the pad.
+    pad_modifiers: (bool, bool),
     /// The session bus connection, where the service signals shortcuts.
     pub session: Option<Connection>,
 }
@@ -113,14 +117,42 @@ impl Focus {
                 .into_iter()
                 .map(|(text, s)| (owner.to_owned(), text, s)),
         );
+        // Without claims the pad is told nothing, and forgets what it was
+        // told: the next claims start from nothing held.
+        if self.claims.is_empty() {
+            self.pad_modifiers = (false, false);
+        }
     }
 
-    /// The claimed shortcut, as written, that this key press is.
-    pub fn claimed(&self, keysym: u32, mods: Modifiers) -> Option<String> {
+    /// The claimed shortcut, as written, that this key press is (`keycode`
+    /// is the evdev code: digits and Enter match by position, whatever
+    /// Shift makes of them).
+    pub fn claimed(&self, keysym: u32, keycode: u32, mods: Modifiers) -> Option<String> {
         self.claims
             .iter()
-            .find(|(_, _, s)| s.matches(keysym, mods))
+            .find(|(_, _, s)| s.matches_key(keysym, keycode, mods))
             .map(|(_, text, _)| text.clone())
+    }
+
+    /// Shift and Control after this key event, if the pad should be told:
+    /// it has claims, and they changed.
+    pub fn modifiers_changed(
+        &mut self,
+        keysym: u32,
+        released: bool,
+        before: Modifiers,
+    ) -> Option<(bool, bool)> {
+        let held = inktex_core::padkeys::held_after(keysym, released, before)?;
+        if self.claims.is_empty() || held == self.pad_modifiers {
+            return None;
+        }
+        self.pad_modifiers = held;
+        Some(held)
+    }
+
+    /// Where a paste goes: the focused input context's engine.
+    pub fn focused_engine(&self) -> Option<String> {
+        self.focused.as_ref().map(|c| c.engine.clone())
     }
 
     /// An engine was destroyed: the contexts it served are gone.
@@ -198,9 +230,29 @@ impl Frontend {
         Ok(())
     }
 
+    /// Pastes into the focused input context: sends it Control+V. An
+    /// error when no context has focus.
+    async fn paste(&self) -> Result<(), Error> {
+        let engine = self.focus.lock().expect("focus lock").focused_engine();
+        crate::debug(format_args!("pad paste: {engine:?}"));
+        let engine =
+            engine.ok_or_else(|| Error::NoTarget("no input context to paste into".into()))?;
+        let emitter = SignalEmitter::new(&self.ibus, engine)?;
+        Engine::paste(&emitter).await?;
+        Ok(())
+    }
+
     /// A claimed shortcut was pressed.
     #[zbus(signal)]
     pub async fn shortcut_pressed(emitter: &SignalEmitter<'_>, shortcut: &str) -> zbus::Result<()>;
+
+    /// Shift or Control was pressed or released, while the pad has claims.
+    #[zbus(signal)]
+    pub async fn modifiers(
+        emitter: &SignalEmitter<'_>,
+        shift: bool,
+        control: bool,
+    ) -> zbus::Result<()>;
 }
 
 #[cfg(test)]
@@ -283,14 +335,52 @@ mod tests {
             control: true,
             ..Modifiers::NONE
         };
-        assert_eq!(f.claimed(0x7a, ctrl), None);
+        assert_eq!(f.claimed(0x7a, 44, ctrl), None);
         f.claim(":1.5", vec![("<Control>z".into(), z)]);
-        assert_eq!(f.claimed(0x7a, ctrl).as_deref(), Some("<Control>z"));
-        assert_eq!(f.claimed(0x7a, Modifiers::NONE), None);
+        assert_eq!(f.claimed(0x7a, 44, ctrl).as_deref(), Some("<Control>z"));
+        assert_eq!(f.claimed(0x7a, 44, Modifiers::NONE), None);
         // Another client's release leaves it; its owner's releases it.
         f.claim(":1.9", vec![]);
-        assert!(f.claimed(0x7a, ctrl).is_some());
+        assert!(f.claimed(0x7a, 44, ctrl).is_some());
         f.claim(":1.5", vec![]);
-        assert_eq!(f.claimed(0x7a, ctrl), None);
+        assert_eq!(f.claimed(0x7a, 44, ctrl), None);
+    }
+
+    #[test]
+    fn shift_digits_match_by_position_and_modifiers_are_told() {
+        let mut f = Focus::default();
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::NONE
+        };
+        // No claims: nothing to tell.
+        assert_eq!(f.modifiers_changed(0xffe1, false, Modifiers::NONE), None);
+        let one = Shortcut::parse("<Shift>1").unwrap();
+        f.claim(":1.5", vec![("<Shift>1".into(), one)]);
+        // Shift+1 is "!" on a US layout, keycode 2 on all of them.
+        assert_eq!(f.claimed(0x21, 2, shift).as_deref(), Some("<Shift>1"));
+        assert_eq!(
+            f.modifiers_changed(0xffe1, false, Modifiers::NONE),
+            Some((true, false))
+        );
+        // Repeats of a held key change nothing.
+        assert_eq!(f.modifiers_changed(0xffe1, false, shift), None);
+        assert_eq!(f.modifiers_changed(0x21, false, shift), None);
+        assert_eq!(
+            f.modifiers_changed(0xffe1, true, shift),
+            Some((false, false))
+        );
+        // Claims ending forget Shift: pressed again under new claims, it
+        // is told again.
+        assert!(
+            f.modifiers_changed(0xffe1, false, Modifiers::NONE)
+                .is_some()
+        );
+        f.claim(":1.5", vec![]);
+        f.claim(":1.5", vec![("<Shift>1".into(), one)]);
+        assert!(
+            f.modifiers_changed(0xffe1, false, Modifiers::NONE)
+                .is_some()
+        );
     }
 }

@@ -60,6 +60,11 @@
   color: #aaaaaa;
 }
 
+.inktex-pick {
+  icon-size: 0.9em;
+  color: #aaaaaa;
+}
+
 .inktex-tooltip {
   background-color: rgba(20, 20, 20, 0.95);
   color: #eeeeee;

@@ -115,7 +115,60 @@ fn key_settings(settings: &inktex_config::Pad) -> padkeys::Settings<'_> {
         undo: &settings.undo_shortcut,
         clear: &settings.clear_shortcut,
         pick_keys: settings.pick_keys,
+        images: images_available(),
     }
+}
+
+/// Whether candidates can be picked as images: the chosen renderer, or
+/// one for `auto`, is installed.
+pub fn images_available() -> bool {
+    crate::formula::available(crate::settings().images.renderer).is_some()
+}
+
+/// Candidate `index` drawn as an image. Once drawn, the candidate is taken
+/// from the session (as an insert takes it) and recorded; if it cannot be
+/// drawn, the ink stays, to pick it as text. The LaTeX, and the image or
+/// why not.
+pub async fn image(
+    ink: &SharedInk,
+    index: usize,
+) -> Option<(String, Result<crate::formula::Image, String>)> {
+    let latex = ink.borrow().session.candidates().get(index)?.clone();
+    let renderer = crate::settings().images.renderer;
+    let drawing = latex.clone();
+    let drawn = gtk4::gio::spawn_blocking(move || crate::formula::render(&drawing, renderer))
+        .await
+        .unwrap_or_else(|_| Err("the renderer failed".to_owned()));
+    match &drawn {
+        Ok(image) => {
+            debug!(
+                "image {latex:?} by {}: {} bytes of PNG{}",
+                image.renderer,
+                image.png.len(),
+                if image.svg.is_some() { ", and SVG" } else { "" }
+            );
+            let still_there = ink.borrow().session.candidates().get(index) == Some(&latex);
+            if still_there {
+                let strokes = crate::record::strokes(ink.borrow().session.document());
+                ink.borrow_mut().session.take(index);
+                crate::record::save(&latex, None, strokes);
+                changed(ink);
+            }
+        }
+        Err(e) => debug!("image {latex:?} not drawn: {e}"),
+    }
+    Some((latex, drawn))
+}
+
+/// Pastes the clipboard into the application, through the input method.
+pub async fn paste(ink: &SharedInk) -> Result<(), String> {
+    let conn = connection(ink).await?;
+    let pasted = dbus::paste(&conn).await;
+    match &pasted {
+        Ok(()) => debug!("pasted"),
+        Err(e) => debug!("not pasted: {e}"),
+    }
+    pasted
 }
 
 /// The toolbar buttons' tooltips, by button name (`padkeys::tooltips`):

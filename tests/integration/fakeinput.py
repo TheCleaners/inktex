@@ -7,10 +7,11 @@ line, and answers each with "ok":
     down / up       left button
     right-down / right-up    right button
     touch-down X Y / touch-move X Y / touch-up    one finger
-    key NAME        press and release Escape, BackSpace, Tab, Return, space,
-                    Up or Down
+    key NAME        press and release a key uskeys.NAMED_KEYS names (Escape,
+                    Return, Delete, End, ...)
     ctrl NAME       the same with Control held
     type TEXT       type the rest of the line
+    hold NAME / release NAME    hold Shift or Control down, let it go
     quit
 
 Needs pywayland and KWin's protocol file (plasma-wayland-protocols); the
@@ -119,6 +120,9 @@ def main():
                 type_char(ch)
                 display.roundtrip()
                 time.sleep(uskeys.KEY_INTERVAL)
+        elif cmd in ("hold", "release"):
+            code = {"Shift": uskeys.KEY_LEFTSHIFT, "Control": uskeys.KEY_LEFTCTRL}[rest]
+            fake.keyboard_key(code, 1 if cmd == "hold" else 0)
         elif cmd == "quit":
             break
         else:

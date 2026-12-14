@@ -9,7 +9,7 @@ PROBE = r"""
 import sys
 import gi
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 plain = sys.argv[1:] == ["plain"]
 
@@ -23,6 +23,16 @@ def activate(app):
         entry = Gtk.Entry()
         entry.connect("changed", lambda e: print("TEXT", repr(e.get_text()), flush=True))
         win.set_child(entry)
+        # Ctrl+V: what the clipboard offers, before the entry pastes.
+        keys = Gtk.EventControllerKey()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        def pressed(_c, keyval, _code, state):
+            if keyval in (Gdk.KEY_v, Gdk.KEY_V) and state & Gdk.ModifierType.CONTROL_MASK:
+                formats = win.get_clipboard().get_formats().get_mime_types() or []
+                print("PASTE", " ".join(sorted(formats)), flush=True)
+            return False
+        keys.connect("key-pressed", pressed)
+        win.add_controller(keys)
     # Maximized, like most windows people work in: whatever is not the pad
     # is the application.
     win.maximize()

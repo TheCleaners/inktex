@@ -25,6 +25,7 @@ use inktex_core::session::Status;
 
 use crate::debug_enabled;
 use crate::ink::{self, SharedInk};
+use inktex_core::padkeys::{Action, Pick};
 
 struct Pad {
     ink: SharedInk,
@@ -63,6 +64,12 @@ struct Pad {
     pen_at: Option<(f64, f64)>,
     /// Why the pen is not captured, while capture is on and it is not.
     pen_notice: Option<&'static str>,
+    /// Shift and Control as the input method last said (the pad has no
+    /// keyboard to know them by).
+    held: (bool, bool),
+    /// How the candidate being clicked picks it, as it was when pressed:
+    /// the keys may be let go before the click ends.
+    pressed: Option<Pick>,
 }
 
 type Shared = Rc<RefCell<Pad>>;
@@ -210,6 +217,8 @@ pub fn build(app: &gtk::Application) {
         capture: None,
         pen_at: None,
         pen_notice: None,
+        held: (false, false),
+        pressed: None,
     }));
     OPEN.with(|o| *o.borrow_mut() = Rc::downgrade(&pad));
     if layer_shell {
@@ -320,12 +329,18 @@ pub fn build(app: &gtk::Application) {
     {
         let wanted = Rc::downgrade(&pad);
         let pressed = Rc::downgrade(&pad);
+        let modifiers = Rc::downgrade(&pad);
         let claims = pad.borrow().claims.clone();
         claims.start(
             move || wanted.upgrade().map(|p| keys(&p)).unwrap_or_default(),
             move |action| {
                 if let Some(pad) = pressed.upgrade() {
                     key_pressed(&pad, action);
+                }
+            },
+            move |shift, control| {
+                if let Some(pad) = modifiers.upgrade() {
+                    set_held(&pad, shift, control);
                 }
             },
         );
@@ -384,6 +399,11 @@ fn keys(pad: &Shared) -> Vec<(String, inktex_core::padkeys::Action)> {
 /// Claims the keys the pad holds now, releasing the others.
 fn sync_keys(pad: &Shared) {
     let (keys, claims) = (keys(pad), pad.borrow().claims.clone());
+    // With no claims the input method stops saying what is held (and
+    // starts afresh with the next ones).
+    if keys.is_empty() {
+        pad.borrow_mut().held = (false, false);
+    }
     claims.sync(keys);
     let tools = pad.borrow().tools.clone();
     set_tooltips(&tools);
@@ -418,6 +438,10 @@ fn key_pressed(pad: &Shared, action: inktex_core::padkeys::Action) {
             ink::clear(&ink);
         }
         Action::Choose(index) => choose(pad, index, None),
+        Action::Image(index) | Action::CopyImage(index) => {
+            let paste = inktex_core::padkeys::pastes(action, crate::settings().images.paste);
+            choose_image(pad, index, paste);
+        }
         Action::Close => {
             let window = pad.borrow().window.clone();
             window.close();
@@ -533,7 +557,7 @@ fn pen_event(
 
 /// A candidate as it reads, with its LaTeX underneath when that differs,
 /// and the key that inserts it, if one does.
-fn candidate_label(latex: &str, shown: &str, key: Option<&str>) -> gtk::Box {
+fn candidate_label(latex: &str, shown: &str, key: Option<&str>, pick: Pick) -> gtk::Box {
     let outer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     if let Some(key) = key {
         let number = gtk::Label::new(Some(key));
@@ -542,6 +566,14 @@ fn candidate_label(latex: &str, shown: &str, key: Option<&str>) -> gtk::Box {
         number.set_valign(gtk::Align::Start);
         outer.append(&number);
     }
+    // Shift held: a click picks it as an image (Control too: copies it).
+    // Always there, shown or not, so the button keeps its size.
+    let badge = gtk::Image::new();
+    badge.set_widget_name("pick");
+    badge.add_css_class("dim-label");
+    badge.set_valign(gtk::Align::Start);
+    show_pick(&badge, pick);
+    outer.append(&badge);
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     outer.append(&content);
     let big = gtk::Label::new(None);
@@ -862,18 +894,39 @@ fn refresh(pad: &Shared) {
         .map(|latex| inktex_core::preview::preview(latex))
         .collect();
     let held = keys(pad);
+    let mode = pick_mode(pad, (false, false));
     for (i, (latex, shown)) in candidates.iter().zip(&previews).enumerate() {
         let key = inktex_core::padkeys::label(&held, i);
         let button = gtk::Button::builder()
-            .child(&candidate_label(latex, shown, key))
+            .child(&candidate_label(latex, shown, key, mode))
             .tooltip_text(latex)
             .focus_on_click(false)
             .can_focus(false)
             .name(format!("candidate{i}"))
             .build();
         {
+            // How the click picks, as the press finds it: from the
+            // modifiers the press had (GTK knows them when the compositor
+            // tells the pad) and those the input method says are held.
+            let press = gtk::GestureClick::builder().button(1).build();
+            press.set_propagation_phase(gtk::PropagationPhase::Capture);
             let pad = pad.clone();
-            button.connect_clicked(move |_| choose(&pad, i, None));
+            press.connect_pressed(move |g, _, _, _| {
+                let state = g.current_event_state();
+                let mode = pick_mode(
+                    &pad,
+                    (
+                        state.contains(gdk::ModifierType::SHIFT_MASK),
+                        state.contains(gdk::ModifierType::CONTROL_MASK),
+                    ),
+                );
+                pad.borrow_mut().pressed = Some(mode);
+            });
+            button.add_controller(press);
+        }
+        {
+            let pad = pad.clone();
+            button.connect_clicked(move |_| pick(&pad, i));
         }
         // A side button (a pen's, or the right mouse button) or a long
         // press corrects the candidate instead.
@@ -902,7 +955,7 @@ fn refresh(pad: &Shared) {
     // An invisible two-line candidate keeps the row's height whatever it
     // holds, so the pad never changes size and the canvas stays put.
     let placeholder = gtk::Button::builder()
-        .child(&candidate_label("\\frac{1}{2}", "½", None))
+        .child(&candidate_label("\\frac{1}{2}", "½", None, Pick::Text))
         .opacity(0.0)
         .can_target(false)
         .can_focus(false)
@@ -965,6 +1018,176 @@ fn stop_correcting(pad: &Shared) -> Option<(usize, String)> {
 /// Commits candidate `index`, or the user's correction of it, through the
 /// frontend, or copies it to the clipboard when no frontend is there to
 /// take it.
+/// How a click picks a candidate now: as text, or with Shift (as the
+/// input method says, or the click had it) as an image.
+fn pick_mode(pad: &Shared, clicked: (bool, bool)) -> Pick {
+    let held = pad.borrow().held;
+    Pick::of(
+        held.0 || clicked.0,
+        held.1 || clicked.1,
+        ink::images_available(),
+    )
+}
+
+/// Shift or Control changed (the input method says): the candidates show
+/// how a click picks them. Only their badges change: buttons replaced
+/// under the pointer would lose a click.
+fn set_held(pad: &Shared, shift: bool, control: bool) {
+    let before = pick_mode(pad, (false, false));
+    pad.borrow_mut().held = (shift, control);
+    let now = pick_mode(pad, (false, false));
+    if now == before {
+        return;
+    }
+    debug!(
+        "pick mode {}",
+        if now.name().is_empty() {
+            "text"
+        } else {
+            now.name()
+        }
+    );
+    let row = pad.borrow().candidates.clone();
+    let mut button = row.first_child();
+    while let Some(b) = button {
+        if let Some(badge) = find_named(&b, "pick").and_then(|w| w.downcast::<gtk::Image>().ok()) {
+            show_pick(&badge, now);
+        }
+        button = b.next_sibling();
+    }
+}
+
+/// The badge's icon for this way of picking; invisible for text.
+fn show_pick(badge: &gtk::Image, pick: Pick) {
+    badge.set_icon_name(Some(match pick {
+        Pick::CopyImage => "edit-copy-symbolic",
+        _ => "image-x-generic-symbolic",
+    }));
+    badge.set_opacity(if pick == Pick::Text { 0.0 } else { 1.0 });
+}
+
+/// The descendant of `widget` with this name.
+fn find_named(widget: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        if c.widget_name() == name {
+            return Some(c);
+        }
+        if let Some(found) = find_named(&c, name) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
+/// A click on candidate `index`: inserted, or with Shift as an image.
+fn pick(pad: &Shared, index: usize) {
+    let pressed = pad.borrow_mut().pressed.take();
+    let mode = pressed.unwrap_or_else(|| pick_mode(pad, (false, false)));
+    debug!(
+        "candidate {index} clicked, {}",
+        if mode.name().is_empty() {
+            "text"
+        } else {
+            mode.name()
+        }
+    );
+    match mode.action(index) {
+        Action::Choose(i) => choose(pad, i, None),
+        action @ (Action::Image(i) | Action::CopyImage(i)) => {
+            choose_image(
+                pad,
+                i,
+                inktex_core::padkeys::pastes(action, crate::settings().images.paste),
+            );
+        }
+        _ => {}
+    }
+}
+
+/// Candidate `index` as an image: drawn, put on the clipboard (PNG, SVG
+/// and its LaTeX, for applications that take text only), and pasted if
+/// `paste`. The clipboard is the pad's until another program takes it, so
+/// the pad keeps running, hidden, until then.
+fn choose_image(pad: &Shared, index: usize, paste: bool) {
+    let pad = pad.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let ink = pad.borrow().ink.clone();
+        pad.borrow().status.set_text("Drawing the formula…");
+        let Some((latex, drawn)) = ink::image(&ink, index).await else {
+            return;
+        };
+        let image = match drawn {
+            Ok(image) => image,
+            Err(e) => {
+                pad.borrow().status.set_text(&format!("Not drawn: {e}"));
+                return;
+            }
+        };
+        let mut providers = vec![gdk::ContentProvider::for_bytes(
+            "image/png",
+            &glib::Bytes::from_owned(image.png),
+        )];
+        if let Some(svg) = image.svg {
+            providers.push(gdk::ContentProvider::for_bytes(
+                "image/svg+xml",
+                &glib::Bytes::from_owned(svg),
+            ));
+        }
+        providers.push(gdk::ContentProvider::for_value(&latex.to_value()));
+        let (window, clipboard) = {
+            let p = pad.borrow();
+            (p.window.clone(), p.window.clipboard())
+        };
+        if clipboard
+            .set_content(Some(&gdk::ContentProvider::new_union(&providers)))
+            .is_err()
+        {
+            pad.borrow()
+                .status
+                .set_text("The clipboard refused the image");
+            return;
+        }
+        debug!("copied image of {latex:?}");
+        keep_clipboard(&window, &clipboard);
+        let pasted = paste && ink::paste(&ink).await.is_ok();
+        let closes = ink::closes_after_insert(&ink);
+        inserted(&pad, closes);
+        pad.borrow().status.set_text(if pasted {
+            "Pasted as an image"
+        } else {
+            "Copied as an image: paste it with Ctrl+V"
+        });
+    });
+}
+
+thread_local! {
+    /// Keeps the program running while the clipboard holds an image it
+    /// set, and whether the clipboard is watched for another program
+    /// taking it.
+    static CLIPBOARD_HOLD: RefCell<Option<gtk::gio::ApplicationHoldGuard>> =
+        const { RefCell::new(None) };
+    static CLIPBOARD_WATCHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Keeps the program running while the clipboard holds what it set:
+/// closing the window would take the image from the clipboard. Once
+/// another program takes the clipboard, the program may end.
+fn keep_clipboard(window: &gtk::ApplicationWindow, clipboard: &gdk::Clipboard) {
+    let Some(app) = window.application() else {
+        return;
+    };
+    CLIPBOARD_HOLD.with(|h| *h.borrow_mut() = Some(app.hold()));
+    if !CLIPBOARD_WATCHED.with(|w| w.replace(true)) {
+        clipboard.connect_changed(|c| {
+            if !c.is_local() && CLIPBOARD_HOLD.with(|h| h.borrow_mut().take()).is_some() {
+                debug!("clipboard taken by another program");
+            }
+        });
+    }
+}
+
 fn choose(pad: &Shared, index: usize, corrected: Option<String>) {
     let pad = pad.clone();
     glib::MainContext::default().spawn_local(async move {

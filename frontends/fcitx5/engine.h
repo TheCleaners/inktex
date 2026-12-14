@@ -50,14 +50,19 @@ public:
     /// The caller takes these shortcuts from the application while it
     /// holds them (the pad's undo, while it has ink).
     void claim(const std::vector<std::string> &shortcuts);
+    /// Pastes into the focused input context: sends it Control+V.
+    void paste();
 
 private:
     Engine *engine_;
     FCITX_OBJECT_VTABLE_METHOD(commit, "Commit", "s", "");
     FCITX_OBJECT_VTABLE_METHOD(claim, "Claim", "as", "");
+    FCITX_OBJECT_VTABLE_METHOD(paste, "Paste", "", "");
 
 public:
     FCITX_OBJECT_VTABLE_SIGNAL(shortcutPressed, "ShortcutPressed", "s");
+    /// Shift or Control pressed or released, while the pad has claims.
+    FCITX_OBJECT_VTABLE_SIGNAL(modifiersChanged, "Modifiers", "bb");
 };
 
 class Engine final : public fcitx::InputMethodEngineV2 {
@@ -83,6 +88,11 @@ public:
     /// that is not a shortcut.
     void claim(const std::string &owner, const std::vector<std::string> &shortcuts);
 
+    /// Sends Control+V to the focused input context; throws when none
+    /// has focus, or its frontend cannot send it (the Wayland frontends
+    /// forward keys without modifiers).
+    void pasteFromPad();
+
 private:
     /// Commits pending text, then shows the preedit and candidates.
     void sync(fcitx::InputContext *ic);
@@ -100,6 +110,8 @@ private:
     bool heldAnyContext_ = false;
     /// Claimed shortcuts by owner, and the watches that end them.
     std::map<std::string, std::vector<std::string>> claims_;
+    /// Shift and Control as last signalled to the pad (INKTEX_MOD_* bits).
+    std::int32_t padModifiers_ = 0;
     std::map<std::string, std::unique_ptr<fcitx::dbus::ServiceWatcherEntry>>
         claimWatches_;
     std::unique_ptr<fcitx::dbus::ServiceWatcher> watcher_;

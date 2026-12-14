@@ -153,6 +153,14 @@ def main():
     checks.true("the capture switch turns pen capture on",
                 "pen_capture = true" in saved() and "button_erases = true" in saved())
 
+    # Images: past what draws them, the switch that pastes them.
+    next_page("images")
+    keys.key("Tab")
+    keys.key("space")
+    inktest.wait_for(lambda: "paste = true" in saved(), what="pasting images turned on")
+    checks.true("the images page's switch turns pasting images on, the renderer left automatic",
+                "paste = true" in saved() and 'renderer = "auto"' in saved())
+
     # Launched again with --page, the open window shows that page.
     again = subprocess.run([settings_bin, "--page", "keys"], env=env, timeout=30,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

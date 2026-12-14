@@ -15,7 +15,7 @@ KEYCODES[" "] = 57
 SHIFTED = dict(zip('~!@#$%^&*()_+{}|:"<>?', "`1234567890-=[]\\;',./"))
 NAMED_KEYS = {"Escape": 1, "BackSpace": 14, "Tab": 15, "Return": 28, "space": 57,
               "Up": 103, "Down": 108, "Delete": 111,
-              "Page_Up": 104, "Page_Down": 109}
+              "Page_Up": 104, "Page_Down": 109, "End": 107}
 
 
 def strokes(ch):

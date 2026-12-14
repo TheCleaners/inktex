@@ -5,6 +5,7 @@
 //! what comes back. See `doc/design/architecture.md`.
 
 pub mod erase;
+pub mod formula;
 pub mod ink;
 pub mod keysym;
 pub mod padkeys;

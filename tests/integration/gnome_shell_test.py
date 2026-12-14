@@ -343,6 +343,7 @@ def main():
     ready = count("shell", "inktex-shell: status ready")
     session.draw_stroke()
     session.candidates_ready(ready + 1)
+    session.alternatives_ready()
     probe.settle()
     before = last_text()
     session.right_click("candidate0")
@@ -388,6 +389,50 @@ def main():
     probe.until(text_is(before + "\\stub{alternative}2"), "a 2 typed")
     checks.eq("with no candidates, 2 goes to the application",
               last_text(), before + "\\stub{alternative}2")
+
+    # With Shift, a candidate's key picks it as an image: inktex-pad draws
+    # it (here stand-ins for latex and dvipng), the extension puts the PNG
+    # on the clipboard, and by default pastes nothing. While Shift is held
+    # the candidates say so.
+    images = count("shell", "inktex-shell: copied image of ")
+    held = count("shell", "key <Shift>2 held: image 1")
+    session.draw_stroke()
+    inktest.wait_for(lambda: count("shell", "key <Shift>2 held: image 1") > held,
+                     timeout=30, what="Shift+2 held")
+    probe.settle()
+    before = last_text()
+    marked = count("shell", "inktex-shell: pick mode image")
+    keys.hold("Shift")
+    inktest.wait_for(lambda: count("shell", "inktex-shell: pick mode image") > marked,
+                     what="the candidates marked as picked as images")
+    keys.type("2")
+    keys.hold("Shift", False)
+    inktest.wait_for(lambda: count("shell", "inktex-shell: copied image of ") > images,
+                     what="the image copied")
+    probe.settle()
+    checks.true("Shift+2 copies the second candidate as an image, pasting nothing by default",
+                log_has("shell", "image 1 by key <Shift>2") and last_text() == before
+                and not any(line.startswith("PASTE") for line in probe.lines))
+    with open(session.latex_log) as f:
+        checks.true("the image drawn is of the second candidate",
+                    "\\stub{alternative}" in f.read())
+
+    # With pasting on, a Shift-click pastes it: Ctrl+V from the extension's
+    # virtual keyboard, the clipboard holding the PNG.
+    with open(os.path.join(config, "config.toml"), "w") as f:
+        f.write("[pad]\nrecord = true\n[images]\npaste = true\n")
+    ready = count("shell", "inktex-shell: status ready")
+    session.draw_stroke()
+    session.candidates_ready(ready + 1)
+    session.alternatives_ready()
+    keys.hold("Shift")
+    inktest.wait_for(lambda: count("shell", "inktex-shell: pick mode image") > marked + 1,
+                     what="the candidates marked again")
+    session.click("candidate0")
+    keys.hold("Shift", False)
+    pasted = probe.until(lambda line: line.startswith("PASTE"), "the paste")
+    checks.true("with pasting on, a Shift-click pastes the image",
+                log_has("shell", "inktex-shell: pasted") and "image/png" in pasted.split())
 
     # Not pinned, the open pad holds Escape, and Escape closes it without
     # the application seeing the key.

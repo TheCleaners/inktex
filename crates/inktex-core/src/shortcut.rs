@@ -61,6 +61,18 @@ impl Shortcut {
     pub fn matches(&self, keysym: u32, mods: Modifiers) -> bool {
         lower(keysym) == self.keysym && mods == self.mods
     }
+
+    /// As `matches`, knowing also the key's position (`keycode`, an evdev
+    /// key code as IBus reports it; X key codes are 8 more). The digits
+    /// and Enter match by position, whatever the layout makes of them:
+    /// Shift+1 types `!` on a US layout and `1` on a French one, and is
+    /// `<Shift>1` on both.
+    pub fn matches_key(&self, keysym: u32, keycode: u32, mods: Modifiers) -> bool {
+        match position(self.keysym) {
+            Some(codes) => codes.contains(&keycode) && mods == self.mods,
+            None => self.matches(keysym, mods),
+        }
+    }
 }
 
 /// A shortcut as people read it: `<Control>z` is `Ctrl+Z`, `Return` is
@@ -114,6 +126,18 @@ fn key_named(name: &str) -> Option<u32> {
         .map(|&(_, k)| k)
 }
 
+/// Where a key is on the keyboard, for the keys matched by position: the
+/// digits of the number row (evdev KEY_1 to KEY_0, 2 to 11) and Enter
+/// (KEY_ENTER 28, KEY_KPENTER 96).
+fn position(keysym: u32) -> Option<&'static [u32]> {
+    const DIGITS: [[u32; 1]; 10] = [[11], [2], [3], [4], [5], [6], [7], [8], [9], [10]];
+    match keysym {
+        0x30..=0x39 => Some(&DIGITS[(keysym - 0x30) as usize]),
+        0xff0d => Some(&[28, 96]),
+        _ => None,
+    }
+}
+
 /// Letters' keysyms are their characters: upper case comes with Shift.
 fn lower(keysym: u32) -> u32 {
     match keysym {
@@ -125,6 +149,34 @@ fn lower(keysym: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn digits_and_enter_match_by_position() {
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::NONE
+        };
+        let one = Shortcut::parse("1").unwrap();
+        let shift_one = Shortcut::parse("<Shift>1").unwrap();
+        // US: 1 types 1, Shift+1 types ! (keysym 0x21); KEY_1 is 2.
+        assert!(one.matches_key(0x31, 2, Modifiers::NONE));
+        assert!(shift_one.matches_key(0x21, 2, shift));
+        assert!(!one.matches_key(0x21, 2, shift));
+        // French: the same key types & (0x26) and, with Shift, 1.
+        assert!(one.matches_key(0x26, 2, Modifiers::NONE));
+        assert!(shift_one.matches_key(0x31, 2, shift));
+        // A 1 typed elsewhere (the keypad) is not the number row's.
+        assert!(!one.matches_key(0x31, 79, Modifiers::NONE));
+        let enter = Shortcut::parse("<Shift>Return").unwrap();
+        assert!(enter.matches_key(0xff0d, 28, shift) && enter.matches_key(0xff8d, 96, shift));
+        // Other keys still match by keysym.
+        let z = Shortcut::parse("<Control>z").unwrap();
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::NONE
+        };
+        assert!(z.matches_key(0x7a, 44, ctrl) && z.matches_key(0x7a, 17, ctrl));
+    }
 
     #[test]
     fn labels_read_as_people_write_them() {

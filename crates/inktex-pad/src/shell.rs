@@ -388,6 +388,47 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
             }
             Err(e) => invalid(conn, &header, e).await,
         },
+        // A candidate as an image: drawn here, put on the clipboard (and
+        // pasted, if `paste`) by the extension, which owns the clipboard.
+        "PickImage" => match body.deserialize::<(u32, bool)>() {
+            Ok((index, copy_only)) => {
+                let (conn, ink, msg) = (conn.clone(), ink.clone(), msg.clone());
+                glib::MainContext::default().spawn_local(async move {
+                    let drawn = ink::image(&ink, index as usize).await;
+                    let header = msg.header();
+                    let empty = Vec::new();
+                    let answer = match &drawn {
+                        Some((latex, Ok(image))) => {
+                            let paste = !copy_only && crate::settings().images.paste;
+                            let closes = ink::closes_after_insert(&ink);
+                            (
+                                latex.as_str(),
+                                &image.png,
+                                image.svg.as_ref().unwrap_or(&empty),
+                                paste,
+                                closes,
+                                String::new(),
+                            )
+                        }
+                        Some((latex, Err(e))) => {
+                            (latex.as_str(), &empty, &empty, false, false, e.clone())
+                        }
+                        None => (
+                            "",
+                            &empty,
+                            &empty,
+                            false,
+                            false,
+                            "no such candidate".to_owned(),
+                        ),
+                    };
+                    let _ = reply(&conn, &header, &answer).await;
+                });
+                Ok(())
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
+        "GetImages" => reply(conn, &header, &ink::images_available()).await,
         // Placement: the extension measures, the rules are here.
         "Place" => match body.deserialize::<((i32, i32), (i32, i32))>() {
             Ok((area, chrome)) => {

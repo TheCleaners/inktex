@@ -160,6 +160,10 @@ Draw a formula on the pad; when the pen rests, the candidates appear below
 the canvas, best first.
 Clicking one inserts it as LaTeX where you were typing, and clears the
 canvas.
+With Shift held, the click (or the candidate's number key) takes the
+formula as an image instead: drawn by LaTeX or MathJax, copied to the
+clipboard, and pasted when the settings say so; Control and Shift only
+copy it.
 Recognition runs locally, through
 .BR inktex\-recognizer (1),
 which needs a model.
@@ -178,8 +182,9 @@ into the field or close the pad.
 .B InkTeX Settings
 in the desktop's application list, sets superscripts and subscripts, the
 candidates per page, the recognition model, the use of the GPU, the
-pad's undo and clear shortcuts, the keys that pick candidates, erasing by scribbling or with side buttons, and
-recording.
+pad's undo and clear shortcuts, the keys that pick candidates, erasing
+by scribbling or with side buttons, recording, capturing a tablet's pen,
+and how formulas are drawn as images and whether they are pasted.
 On GNOME the InkTeX extension's settings button opens it.
 The settings are in
 .IR ~/.config/inktex/config.toml ,

@@ -18,7 +18,9 @@
    finger), the stub recognizer answers, and clicking the candidate
    commits it through fcitx5 (org.inktex.Frontend1) into the entry. Text
    committed while no entry has focus is held until the entry is focused
-   again.
+   again. With Shift, a candidate is picked as an image, drawn by stand-ins
+   for latex and dvipng (so the test needs no TeX) and copied; fcitx5
+   cannot paste it on Wayland, and the pad says so.
 
 Skips (exit 77) when the compositor, fcitx5, the GTK4 GI bindings or
 pywayland are missing, and on KWin without its fake-input.xml
@@ -33,6 +35,7 @@ import json
 import os
 import re
 import select
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -319,6 +322,8 @@ def main():
 
 def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
                last_text, start_probe, log_has):
+    fake_bin, latex_log = inktest.fake_renderer(os.path.dirname(logs["pad"]))
+    gtk_env = dict(gtk_env, PATH=fake_bin + os.pathsep + gtk_env.get("PATH", ""))
     pad_proc = inktest.start([pad_bin], env=dict(gtk_env, INKTEX_DEBUG="1"),
                              stdout=subprocess.PIPE, stderr=open(logs["pad"], "w"))
     pad = Lines(pad_proc, "the pad")
@@ -579,8 +584,11 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     pad.until(lambda line: line == 'inktex-pad: keys ["1", "2"]', "the numbered candidates")
     claimed = pad.until(lambda line: line.startswith("inktex-pad: claimed [")
                         and '"2"' in line, "the candidate keys claimed")
-    checks.eq("the pad claims the undo and clear shortcuts, 1 and 2, and Enter",
-              claimed, 'inktex-pad: claimed ["<Control>z", "<Control>Delete", "1", "2", "Return"]')
+    checks.eq("the pad claims the undo and clear shortcuts, 1 and 2, and Enter, alone and with "
+              "Shift (as an image) or Control and Shift (copied)",
+              claimed, 'inktex-pad: claimed ["<Control>z", "<Control>Delete", "1", "2", "Return", '
+              '"<Shift>1", "<Shift>2", "<Shift>Return", "<Control><Shift>1", '
+              '"<Control><Shift>2", "<Control><Shift>Return"]')
     probe.settle()
     before = last_text()
     keys.type("2")
@@ -592,6 +600,85 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     probe.until(text_is(before + "\\stub{alternative}2"), "a 2 typed")
     checks.eq("with no candidates, 2 goes to the application",
               last_text(), before + "\\stub{alternative}2")
+
+    # With Shift, a candidate's key picks it as an image: drawn, put on
+    # the clipboard, and by default not pasted. While Shift is held the
+    # candidates say so.
+    pad.forget()
+    stroke_across()
+    pad.until(lambda line: line.startswith("inktex-pad: claimed [") and '"<Shift>2"' in line,
+              "the image keys claimed", timeout=30)
+    probe.settle()
+    before = last_text()
+    keys.send("hold Shift")
+    pad.until(lambda line: line == "inktex-pad: pick mode image",
+              "the candidates marked as picked as images")
+    keys.type("2")
+    keys.send("release Shift")
+    pad.until(lambda line: line == "inktex-pad: image 1 by key <Shift>2", "Shift+2's action")
+    pad.until(lambda line: line.startswith("inktex-pad: copied image of "), "the image copied")
+    probe.settle()
+    checks.eq("Shift+2 copies the second candidate as an image, pasting nothing by default",
+              last_text(), before)
+    with open(latex_log) as f:
+        checks.true("the image drawn is of the second candidate",
+                    "\\stub{alternative}" in f.read())
+    if shutil.which("wl-paste"):
+        listed = subprocess.run(["wl-paste", "--list-types"], env=gtk_env, timeout=10,
+                                capture_output=True, text=True).stdout.split()
+        checks.true("the clipboard holds the PNG and the LaTeX as text",
+                    "image/png" in listed and any(t.startswith("text/plain") for t in listed))
+    pad.until(lambda line: line == "inktex-pad: claimed []", "the keys released")
+
+    # With pasting on, Control and Shift with a click copy only, whatever
+    # the setting; Shift would paste, through the input method.
+    config = os.path.join(os.environ["XDG_CONFIG_HOME"], "inktex", "config.toml")
+    os.makedirs(os.path.dirname(config), exist_ok=True)
+    with open(config, "w") as f:
+        f.write("[images]\npaste = true\n")
+    pad.forget()
+    stroke_across()
+    pad.until(lambda line: line.startswith("inktex-pad: claimed [") and '"<Shift>1"' in line,
+              "the image keys claimed again", timeout=30)
+    probe.settle()
+    before = last_text()
+    keys.send("hold Shift")
+    keys.send("hold Control")
+    pad.until(lambda line: line == "inktex-pad: pick mode copy image",
+              "the candidates marked as copied")
+    click("candidate0")
+    pad.until(lambda line: line == "inktex-pad: candidate 0 clicked, copy image", "the click")
+    keys.send("release Control")
+    keys.send("release Shift")
+    pad.until(lambda line: line.startswith("inktex-pad: copied image of "), "the click's image")
+    probe.settle()
+    checks.eq("Control and Shift with a click copy the image, never pasting",
+              last_text(), before)
+    pad.forget()
+    stroke_across()
+    pad.until(lambda line: line.startswith("inktex-pad: claimed [") and '"<Shift>1"' in line,
+              "candidates to paste", timeout=30)
+    keys.send("hold Shift")
+    keys.type("1")
+    keys.send("release Shift")
+    # fcitx5's Wayland frontends forward keys without modifiers: no
+    # Control+V, so the image is only copied, and the pad says so.
+    pad.until(lambda line: line.startswith("inktex-pad: not pasted: "), "the paste refused")
+    pad.until(lambda line: line.startswith("inktex-pad: copied image of "), "the image")
+    probe.settle()
+    checks.true("where the input method cannot send Control+V, the image is only copied",
+                last_text() == before and not any(line.startswith("PASTE")
+                                                  for line in probe.lines))
+    os.remove(config)
+    pad.until(lambda line: line == "inktex-pad: claimed []", "the keys released after")
+
+    # The pad keeps running while the clipboard holds its image, closed or
+    # not; another program taking the clipboard lets it go.
+    keys.send("ctrl a")
+    keys.send("ctrl c")
+    pad.until(lambda line: line == "inktex-pad: clipboard taken by another program",
+              "the clipboard taken")
+    keys.key("End")  # the entry's cursor back where it was
 
     # A candidate can be corrected before it goes in: the right button (as
     # a pen's side button) opens its LaTeX in a field that has the

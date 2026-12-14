@@ -70,7 +70,10 @@ setting) undoes the last stroke and Ctrl+Delete (a setting) clears it; while it 
 one (each is numbered) and Enter the first, and Escape closes it unless
 pinned. Scribble over ink, or draw with the pen's
 side button or eraser end, to erase it. Right-click a candidate (or use
-the pen's side button) to correct its LaTeX before it goes in. Drag the grip along its top to move it
+the pen's side button) to correct its LaTeX before it goes in. Hold Shift
+while clicking a candidate (or pressing its number) to copy it as an
+image, drawn by LaTeX or MathJax if either is installed; a setting pastes
+it too. Drag the grip along its top to move it
 and its bottom right corner to resize it; it remembers where you left it.
 Its large-pad button fills most of the screen, to write bigger. With a
 drawing tablet, "Capture the tablet's pen" in InkTeX Settings maps the
