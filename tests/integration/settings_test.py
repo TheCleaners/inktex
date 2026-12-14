@@ -15,6 +15,7 @@ Usage: settings_test.py <inktex-settings> <inktex-recognizer>
 """
 import os
 import subprocess
+import time
 import sys
 
 import inktest
@@ -88,7 +89,8 @@ def main():
         with open(config) as f:
             return f.read()
 
-    # The window opens with the keyboard on its first control.
+    # The window opens on its first page (typing TeX), with the keyboard on
+    # its first control.
     keys.key("space")
     out.until(lambda line: line.startswith("inktex-settings: saved"), "the first save")
     checks.true("space toggles superscripts and subscripts off, saved at once",
@@ -100,19 +102,35 @@ def main():
     checks.true("Down lowers the candidates per page", "page_size = 8" in text)
     checks.true("a model that is not installed stays chosen", 'model = "elsewhere"' in text)
 
-    # The undo shortcut: its button (after the model, the GPU and recording)
-    # waits for the next key pressed, which becomes the shortcut.
-    for _ in range(4):
-        keys.key("Tab")
+    def next_page(name):
+        """Ctrl+Page Down: the next page, the keyboard on its first control."""
+        keys.send("ctrl Page_Down")
+        out.until(lambda line: line == f"inktex-settings: page {name}", f"the {name} page")
+        time.sleep(0.2)
+
+    # Recognition, then the drawing pad: past recording, the scribble switch.
+    next_page("recognition")
+    next_page("pad")
+    keys.key("Tab")
+    keys.key("space")
+    inktest.wait_for(lambda: "scribble_erases = false" in saved(),
+                     what="scribbling turned off")
+    checks.true("Ctrl+Page Down reaches the pad page, whose scribble switch turns "
+                "erasing by scribbling off",
+                "scribble_erases = false" in saved() and "button_erases = true" in saved()
+                and "record = false" in saved())
+
+    # Keys: the undo shortcut's button waits for the next key pressed,
+    # which becomes the shortcut; past its button for none, the clear
+    # shortcut, set the same way; then the switch for the keys that pick
+    # candidates.
+    next_page("keys")
     keys.key("space")
     keys.send("ctrl y")
     inktest.wait_for(lambda: 'undo_shortcut = "<Control>y"' in saved(),
                      what="the undo shortcut saved")
     checks.true("the next key pressed becomes the undo shortcut",
                 'undo_shortcut = "<Control>y"' in saved())
-
-    # Past the button for no undo shortcut, the clear shortcut, set the
-    # same way.
     for _ in range(2):
         keys.key("Tab")
     keys.key("space")
@@ -122,27 +140,26 @@ def main():
     checks.true("the clear shortcut is set as the undo shortcut is",
                 'clear_shortcut = "<Control>d"' in saved()
                 and 'undo_shortcut = "<Control>y"' in saved())
-
-    # Then (past the button for no shortcut) the switch for the keys that
-    # pick candidates, and the scribble switch.
     for _ in range(2):
         keys.key("Tab")
     keys.key("space")
     inktest.wait_for(lambda: "pick_keys = false" in saved(), what="the pick keys turned off")
     checks.true("the keys switch turns picking with keys off", "pick_keys = false" in saved())
-    keys.key("Tab")
-    keys.key("space")
-    inktest.wait_for(lambda: "scribble_erases = false" in saved(),
-                     what="scribbling turned off")
-    checks.true("the scribble switch turns erasing by scribbling off",
-                "scribble_erases = false" in saved() and "button_erases = true" in saved())
-    # Past the side-button switch, the one that captures a tablet's pen.
-    for _ in range(2):
-        keys.key("Tab")
+
+    # The tablet page: its first control captures a tablet's pen.
+    next_page("tablet")
     keys.key("space")
     inktest.wait_for(lambda: "pen_capture = true" in saved(), what="pen capture turned on")
     checks.true("the capture switch turns pen capture on",
                 "pen_capture = true" in saved() and "button_erases = true" in saved())
+
+    # Launched again with --page, the open window shows that page.
+    again = subprocess.run([settings_bin, "--page", "keys"], env=env, timeout=30,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    shown = out.until(lambda line: line == "inktex-settings: page keys"
+                      and out.lines.count(line) > 1, "the keys page again")
+    checks.true("a second launch with --page shows that page in the open window",
+                again.returncode == 0 and bool(shown))
 
     # For looking at the window: INKTEX_TEST_SCREENSHOT=out.png (needs grim).
     shot = os.environ.get("INKTEX_TEST_SCREENSHOT")

@@ -3,6 +3,8 @@
 inktex\-settings \- settings window of the InkTeX input method
 .SH SYNOPSIS
 .B inktex\-settings
+.RB [ \-\-page
+.IR page ]
 .br
 .B inktex\-settings
 .BR \-\-version " | " \-\-help
@@ -17,7 +19,13 @@ Each change is saved at once in the settings file (see
 .BR "SETTINGS FILE" ).
 Running it again while it is open brings the window to the front.
 .PP
-The settings are:
+The settings are on pages, listed in the window's sidebar;
+.B Ctrl+Page Down
+and
+.B Ctrl+Page Up
+go to the next and previous page, with the keyboard on the page's first
+control.
+.SS Typing TeX
 .TP
 .B Superscripts and subscripts
 In TeX mode,
@@ -33,6 +41,7 @@ are typed as they are.
 .TP
 .B Candidates per page
 How many matches the TeX mode candidate list shows at once, 1 to 9.
+.SS Recognition
 .TP
 .B Model
 The recognition model:
@@ -45,6 +54,7 @@ until it is installed again, the recognizer uses the automatic choice.
 .TP
 .B Use the GPU
 Whether the recognizer may use the GPU, when ONNX Runtime can.
+.SS Keys
 .TP
 .B Undo shortcut
 While the pad has ink, this key undoes the last stroke instead of
@@ -66,6 +76,12 @@ number and Enter the first, instead of reaching the application; Escape
 closes the pad while it is open and not pinned (see
 .BR inktex\-pad (1)).
 Off, the pad takes none of these keys.
+.SS Drawing pad
+.TP
+.B Save formulas for testing
+Each candidate you pick on the pad is saved with the ink it was
+recognized from (see
+.BR inktex\-pad (1)).
 .TP
 .B Scribble to erase
 Scribbling back and forth over ink erases it.
@@ -76,6 +92,7 @@ Drawing with a pen's side button held, or with the right or middle mouse
 button, erases every stroke the path touches.
 Off, those draw ink.
 A pen's eraser end erases either way.
+.SS Tablet
 .TP
 .B Capture the tablet's pen
 While the pad is open it takes a drawing tablet's pen from the desktop, so
@@ -86,11 +103,6 @@ the whole tablet maps onto the canvas (see
 Whose pen the pad takes: any tablet, or one of those connected.
 The line under it says whether the pad can read that tablet's pen, or
 why not.
-.TP
-.B Save formulas for testing
-Each candidate you pick on the pad is saved with the ink it was
-recognized from (see
-.BR inktex\-pad (1)).
 .SH SETTINGS FILE
 The settings are in
 .IR $XDG_CONFIG_HOME/inktex/config.toml ,
@@ -127,6 +139,16 @@ at the next text field it is used in (IBus) or the next key between
 compositions (fcitx5), the recognizer before the next formula, and the
 pad each time it saves a formula.
 .SH OPTIONS
+.TP
+.BI \-\-page " page"
+Open on
+.IR page :
+.BR typing ,
+.BR recognition ,
+.BR pad ,
+.BR keys " or"
+.BR tablet .
+If the window is already open, it shows that page.
 .TP
 .B \-\-version
 Print the version and exit.

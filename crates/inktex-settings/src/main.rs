@@ -16,9 +16,10 @@ use inktex_config::Config;
 
 const APP_ID: &str = "org.inktex.Settings";
 
-const USAGE: &str = "usage: inktex-settings
+const USAGE: &str = "usage: inktex-settings [--page NAME]
 
-Opens the InkTeX settings window. See inktex-settings(1).
+Opens the InkTeX settings window, on page NAME if given (typing,
+recognition, pad, keys, tablet). See inktex-settings(1).
 ";
 
 /// Debug output (`INKTEX_DEBUG`), which the integration tests read.
@@ -238,7 +239,90 @@ fn tablet_control(chosen: &str, state: &Shared) -> gtk::DropDown {
     list
 }
 
-fn build(app: &gtk::Application) {
+/// The window's pages, as the sidebar lists them and `--page` names them.
+const PAGES: &[(&str, &str)] = &[
+    ("typing", "Typing TeX"),
+    ("recognition", "Recognition"),
+    ("pad", "Drawing pad"),
+    ("keys", "Keys"),
+    ("tablet", "Tablet"),
+];
+
+/// A page: its settings, one list after another, scrolling when long.
+fn page(stack: &gtk::Stack, name: &str, lists: &[&gtk::ListBox]) {
+    let title = PAGES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map_or(name, |(_, t)| t);
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(18)
+        .margin_end(18)
+        .build();
+    content.append(&heading(title));
+    for list in lists {
+        content.append(*list);
+    }
+    let scrolled = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .child(&content)
+        .build();
+    stack.add_titled(&scrolled, Some(name), title);
+}
+
+/// Shows page `name` with the keyboard on its first control. False when
+/// there is no such page.
+fn show_page(stack: &gtk::Stack, name: &str) -> bool {
+    let Some(child) = stack.child_by_name(name) else {
+        return false;
+    };
+    stack.set_visible_child(&child);
+    debug(format_args!("page {name}"));
+    // Once the page is shown: a widget not yet mapped would take the
+    // focus, and the keys with it.
+    glib::idle_add_local_once(move || {
+        if let Some(control) = first_control(&child) {
+            control.grab_focus();
+        }
+    });
+    true
+}
+
+/// The first control a page's keyboard focus goes to.
+fn first_control(widget: &gtk::Widget) -> Option<gtk::Widget> {
+    let mut child = widget.first_child();
+    while let Some(w) = child {
+        if w.is_visible() && w.is_sensitive() {
+            if w.is_focusable() && !w.is::<gtk::ListBoxRow>() && !w.is::<gtk::ListBox>() {
+                return Some(w);
+            }
+            if let Some(found) = first_control(&w) {
+                return Some(found);
+            }
+        }
+        child = w.next_sibling();
+    }
+    None
+}
+
+/// The page after (or before) the one shown, wrapping around.
+fn step_page(stack: &gtk::Stack, forward: bool) {
+    let shown = stack.visible_child_name().unwrap_or_default();
+    let at = PAGES.iter().position(|(n, _)| *n == shown).unwrap_or(0);
+    let n = PAGES.len();
+    let next = if forward {
+        (at + 1) % n
+    } else {
+        (at + n - 1) % n
+    };
+    show_page(stack, PAGES[next].0);
+}
+
+fn build(app: &gtk::Application, first_page: &str) {
     let config = inktex_config::read("inktex-settings");
     let path = inktex_config::user_path();
     let models = model_entries(&[], config.recognition.model.as_deref());
@@ -249,16 +333,8 @@ fn build(app: &gtk::Application) {
         filling: false,
     }));
 
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(6)
-        .margin_top(12)
-        .margin_bottom(18)
-        .margin_start(18)
-        .margin_end(18)
-        .build();
+    let stack = gtk::Stack::builder().hexpand(true).build();
 
-    content.append(&heading("Typing TeX"));
     let tex = list();
     row(
         &tex,
@@ -266,11 +342,11 @@ fn build(app: &gtk::Application) {
         "^2 types ², _2 types ₂; off, ^ and _ are typed as they are",
         &switch(config.tex.scripts, &state, |c, on| c.tex.scripts = on),
     );
-    let page = gtk::SpinButton::with_range(1.0, 9.0, 1.0);
-    page.set_value(config.tex.page_size as f64);
+    let page_size = gtk::SpinButton::with_range(1.0, 9.0, 1.0);
+    page_size.set_value(config.tex.page_size as f64);
     {
         let state = state.clone();
-        page.connect_value_changed(move |p| {
+        page_size.connect_value_changed(move |p| {
             update(&state, |c| {
                 c.tex.page_size = p.value_as_int().clamp(1, 9) as usize
             })
@@ -280,11 +356,10 @@ fn build(app: &gtk::Application) {
         &tex,
         "Candidates per page",
         "How many matches the list shows at once",
-        &page,
+        &page_size,
     );
-    content.append(&tex);
+    page(&stack, "typing", &[&tex]);
 
-    content.append(&heading("Recognition"));
     let recognition = list();
     let labels = gtk::StringList::new(&[]);
     let model = gtk::DropDown::builder().model(&labels).build();
@@ -317,9 +392,8 @@ fn build(app: &gtk::Application) {
             c.recognition.gpu = on
         }),
     );
-    content.append(&recognition);
+    page(&stack, "recognition", &[&recognition]);
 
-    content.append(&heading("Drawing pad"));
     let pad = list();
     row(
         &pad,
@@ -327,28 +401,33 @@ fn build(app: &gtk::Application) {
         "Each formula you pick is saved with its ink in ~/.local/share/inktex/recorded",
         &switch(config.pad.record, &state, |c, on| c.pad.record = on),
     );
+    page(&stack, "pad", &[&pad]);
+
+    let keys = list();
     row(
-        &pad,
+        &keys,
         "Undo shortcut",
         "Undoes the last stroke while the pad has ink; otherwise the application gets the key",
         &shortcut_control(&UNDO_SHORTCUT, &state),
     );
     row(
-        &pad,
+        &keys,
         "Clear shortcut",
         "Clears the pad while it has ink (undo brings the ink back); otherwise the application \
          gets the key. For a tablet button, pick a key no application uses",
         &shortcut_control(&CLEAR_SHORTCUT, &state),
     );
     row(
-        &pad,
+        &keys,
         "Keys pick candidates",
         "While the pad shows candidates, 1 to 9 insert one and Enter the first; \
          Escape closes the pad unless it is pinned",
         &switch(config.pad.pick_keys, &state, |c, on| c.pad.pick_keys = on),
     );
+    page(&stack, "keys", &[&keys]);
+    let pad = &pad;
     row(
-        &pad,
+        pad,
         "Scribble to erase",
         "Scribbling back and forth over ink erases it",
         &switch(config.pad.scribble_erases, &state, |c, on| {
@@ -356,7 +435,7 @@ fn build(app: &gtk::Application) {
         }),
     );
     row(
-        &pad,
+        pad,
         "Side buttons erase",
         "Drawing with a pen's side button, or the right mouse button, erases what it touches; \
          a pen's eraser end always erases",
@@ -364,8 +443,9 @@ fn build(app: &gtk::Application) {
             c.pad.button_erases = on
         }),
     );
+    let tablet_list = list();
     row(
-        &pad,
+        &tablet_list,
         "Capture the tablet's pen",
         "While the pad is open it takes a drawing tablet's pen from the desktop, so the whole \
          tablet maps onto the canvas; the mouse keeps working. Needs read access to the tablet \
@@ -389,9 +469,9 @@ fn build(app: &gtk::Application) {
             access.set_label(&pen_access(&state.borrow().config.pad.pen_tablet));
         });
     }
-    row(&pad, "Tablet", "Whose pen the pad takes", &tablet);
-    pad.append(&access);
-    content.append(&pad);
+    row(&tablet_list, "Tablet", "Whose pen the pad takes", &tablet);
+    tablet_list.append(&access);
+    page(&stack, "tablet", &[&tablet_list]);
 
     let where_ = path.map_or_else(
         || "Settings cannot be saved: neither XDG_CONFIG_HOME nor HOME is set.".to_owned(),
@@ -401,19 +481,62 @@ fn build(app: &gtk::Application) {
         .label(where_)
         .xalign(0.0)
         .wrap(true)
-        .margin_top(12)
+        .margin_top(6)
+        .margin_bottom(12)
+        .margin_start(18)
+        .margin_end(18)
         .build();
     footer.add_css_class("dim-label");
     footer.add_css_class("caption");
-    content.append(&footer);
+
+    let sidebar = gtk::StackSidebar::builder()
+        .stack(&stack)
+        .width_request(160)
+        .build();
+    let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    main.append(&stack);
+    main.append(&footer);
+    let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    body.append(&sidebar);
+    body.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    body.append(&main);
 
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("InkTeX Settings")
-        .default_width(520)
-        .child(&content)
+        .default_width(760)
+        .default_height(520)
+        .child(&body)
         .build();
+    // Ctrl+Page Down and Ctrl+Page Up: the next and previous page.
+    let keys = gtk::ShortcutController::new();
+    keys.set_scope(gtk::ShortcutScope::Global);
+    // Before the focused control: a spin button would take Ctrl+Page Down.
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    for (accel, forward) in [("<Control>Page_Down", true), ("<Control>Page_Up", false)] {
+        let stack = stack.clone();
+        keys.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string(accel),
+            Some(gtk::CallbackAction::new(move |_, _| {
+                step_page(&stack, forward);
+                glib::Propagation::Stop
+            })),
+        ));
+    }
+    window.add_controller(keys);
+    {
+        // `--page`, also from a second launch while the window is open.
+        let stack = stack.clone();
+        let action = gio::SimpleAction::new("page", Some(glib::VariantTy::STRING));
+        action.connect_activate(move |_, name| {
+            if let Some(name) = name.and_then(|n| n.str()) {
+                show_page(&stack, name);
+            }
+        });
+        app.add_action(&action);
+    }
     window.present();
+    show_page(&stack, first_page);
     load_models(state, labels, model);
 }
 
@@ -593,7 +716,9 @@ fn load_models(state: Shared, labels: gtk::StringList, model: gtk::DropDown) {
 }
 
 fn main() -> glib::ExitCode {
-    if let Some(arg) = std::env::args().nth(1) {
+    let mut first_page = PAGES[0].0.to_owned();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => {
                 print!("{USAGE}");
@@ -603,6 +728,13 @@ fn main() -> glib::ExitCode {
                 println!("inktex-settings {}", env!("CARGO_PKG_VERSION"));
                 return glib::ExitCode::SUCCESS;
             }
+            "--page" => match args.next() {
+                Some(name) if PAGES.iter().any(|(n, _)| *n == name) => first_page = name,
+                _ => {
+                    eprint!("inktex-settings: --page needs one of the pages\n{USAGE}");
+                    return glib::ExitCode::from(2);
+                }
+            },
             _ => {
                 eprint!("inktex-settings: unexpected argument {arg}\n{USAGE}");
                 return glib::ExitCode::from(2);
@@ -610,10 +742,16 @@ fn main() -> glib::ExitCode {
         }
     }
     let app = gtk::Application::builder().application_id(APP_ID).build();
+    if app.register(None::<&gio::Cancellable>).is_ok() && app.is_remote() {
+        // The window is open in another process: show the page there.
+        app.activate();
+        app.activate_action("page", Some(&first_page.to_variant()));
+        return glib::ExitCode::SUCCESS;
+    }
     // A second launch raises the open window.
-    app.connect_activate(|app| match app.active_window() {
+    app.connect_activate(move |app| match app.active_window() {
         Some(w) => w.present(),
-        None => build(app),
+        None => build(app, &first_page),
     });
     app.run_with_args::<&str>(&[])
 }
