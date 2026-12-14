@@ -81,8 +81,9 @@ class RemoteDesktop:
         time.sleep(uskeys.KEY_INTERVAL)
 
     def hold(self, name, pressed=True):
-        """Holds Shift or Control down (pressed), or lets it go."""
-        code = {"Shift": uskeys.KEY_LEFTSHIFT, "Control": uskeys.KEY_LEFTCTRL}[name]
+        """Holds Shift, Control or Alt down (pressed), or lets it go."""
+        code = {"Shift": uskeys.KEY_LEFTSHIFT, "Control": uskeys.KEY_LEFTCTRL,
+                "Alt": uskeys.KEY_LEFTALT}[name]
         self._keycode(code, pressed)
         time.sleep(uskeys.KEY_INTERVAL)
 

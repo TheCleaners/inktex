@@ -86,6 +86,9 @@ int main(void) {
     check("shift held after its press",
           inktex_held_after(0xffe1, false, 0) == INKTEX_MOD_SHIFT);
     check("other keys hold nothing", inktex_held_after('a', false, 0) == -1);
+    check("alt held after its press",
+          inktex_held_after(0xffe9, false, INKTEX_MOD_SHIFT) ==
+              (INKTEX_MOD_SHIFT | INKTEX_MOD_ALT));
     settings(dir);
     char path[256];
     snprintf(path, sizeof path, "%s/inktex/config.toml", dir);

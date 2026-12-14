@@ -23,6 +23,8 @@
 //! button_erases = true    # drawing with a pen's side button (or the right button) erases
 //! pen_capture = false # the open pad takes a tablet's pen: the whole tablet maps onto it
 //! pen_tablet = ""     # the tablet whose pen it takes (256c:0064); "": any external one
+//! edge_slide = true   # a pen resting at the pad's left or right edge slides the drawing
+//! pan_key = "alt"     # held while dragging, pans the drawing: alt, super or none
 //!
 //! [images]
 //! renderer = "auto"   # draws formulas as images: auto, latex, mathjax
@@ -87,6 +89,40 @@ impl Renderer {
     }
 }
 
+/// The key that, held while dragging on the pad, pans its drawing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PanKey {
+    #[default]
+    Alt,
+    Super,
+    None,
+}
+
+impl PanKey {
+    pub const ALL: [PanKey; 3] = [PanKey::Alt, PanKey::Super, PanKey::None];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PanKey::Alt => "alt",
+            PanKey::Super => "super",
+            PanKey::None => "none",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<PanKey> {
+        PanKey::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    /// Whether it is held among `held`.
+    pub fn held(self, held: inktex_core::Modifiers) -> bool {
+        match self {
+            PanKey::Alt => held.alt,
+            PanKey::Super => held.super_,
+            PanKey::None => false,
+        }
+    }
+}
+
 /// Candidates picked as images (Shift with a click or a key).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Images {
@@ -131,6 +167,11 @@ pub struct Pad {
     /// The tablet whose pen the pad takes, as `vendor:product` in hex
     /// (`256c:0064`); empty for any external tablet.
     pub pen_tablet: String,
+    /// Whether a pen resting at the left or right edge of the canvas
+    /// slides the drawing that way.
+    pub edge_slide: bool,
+    /// The key that, held while dragging, pans the drawing.
+    pub pan_key: PanKey,
 }
 
 pub const DEFAULT_UNDO_SHORTCUT: &str = "<Control>z";
@@ -147,6 +188,8 @@ impl Default for Pad {
             button_erases: true,
             pen_capture: false,
             pen_tablet: String::new(),
+            edge_slide: true,
+            pan_key: PanKey::Alt,
         }
     }
 }
@@ -216,6 +259,14 @@ impl Config {
                     ("pad", "button_erases") => set_bool(value, &mut config.pad.button_erases),
                     ("pad", "pick_keys") => set_bool(value, &mut config.pad.pick_keys),
                     ("pad", "pen_capture") => set_bool(value, &mut config.pad.pen_capture),
+                    ("pad", "edge_slide") => set_bool(value, &mut config.pad.edge_slide),
+                    ("pad", "pan_key") => match value.as_str().and_then(PanKey::parse) {
+                        Some(k) => {
+                            config.pad.pan_key = k;
+                            true
+                        }
+                        None => false,
+                    },
                     ("pad", "pen_tablet") => match value.as_str().map(str::trim) {
                         Some(t) if t.is_empty() || is_tablet_id(t) => {
                             config.pad.pen_tablet = t.to_ascii_lowercase();
@@ -276,6 +327,8 @@ impl Config {
              button_erases = {}\n\
              pen_capture = {}\n\
              pen_tablet = {}\n\
+             edge_slide = {}\n\
+             pan_key = {}\n\
              \n\
              [images]\n\
              renderer = {}\n\
@@ -292,6 +345,8 @@ impl Config {
             self.pad.button_erases,
             self.pad.pen_capture,
             toml_string(&self.pad.pen_tablet),
+            self.pad.edge_slide,
+            toml_string(self.pad.pan_key.name()),
             toml_string(self.images.renderer.name()),
             self.images.paste,
         )
@@ -463,10 +518,11 @@ mod tests {
         let (c, warnings) = Config::parse(
             "[tex]\npage_size = 40\nscripts = \"yes\"\nfuture = 1\n[later]\nx = 1\n\
              [recognition]\nmodel = \"  \"\n[pad]\nundo_shortcut = \"<Hyper>\"\npen_tablet = \"huion\"\n\
-             clear_shortcut = \"<Hyper>x\"\n[images]\nrenderer = \"mathml\"\n",
+             clear_shortcut = \"<Hyper>x\"\npan_key = \"space\"\n[images]\nrenderer = \"mathml\"\n",
         );
         assert_eq!(c, Config::default());
-        assert_eq!(warnings.len(), 8, "{warnings:?}");
+        assert_eq!(warnings.len(), 9, "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.starts_with("pad.pan_key")));
         assert!(warnings.iter().any(|w| w.starts_with("images.renderer")));
         assert!(warnings.iter().any(|w| w.starts_with("pad.clear_shortcut")));
         assert!(warnings.iter().any(|w| w.starts_with("pad.pen_tablet")));
@@ -513,6 +569,8 @@ mod tests {
         c.pad.pick_keys = false;
         c.pad.pen_capture = true;
         c.pad.pen_tablet = "256c:0064".into();
+        c.pad.edge_slide = false;
+        c.pad.pan_key = PanKey::Super;
         c.images.renderer = Renderer::MathJax;
         c.images.paste = true;
         assert_eq!(Config::parse(&c.to_toml()), (c, vec![]));

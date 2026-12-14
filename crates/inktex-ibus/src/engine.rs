@@ -192,18 +192,20 @@ impl Engine {
         state: u32,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<bool> {
-        // Shift and Control, while the pad has claims: it shows what a
-        // click will do. The keys still go to the application.
+        // Modifiers, while the pad has claims: it shows what a click will
+        // do, and pans with the pan key. The keys still go to the
+        // application.
         let held = self.focus.lock().expect("focus lock").modifiers_changed(
             keyval,
             state & keys::RELEASE_MASK != 0,
             keys::modifiers(state),
         );
-        if let Some((shift, control)) = held {
+        if let Some(held) = held {
             let session = self.focus.lock().expect("focus lock").session.clone();
             if let Some(session) = session {
                 let emitter = SignalEmitter::new(&session, crate::frontend::OBJECT_PATH)?;
-                crate::frontend::Frontend::modifiers(&emitter, shift, control).await?;
+                crate::frontend::Frontend::modifiers(&emitter, held.shift, held.control).await?;
+                crate::frontend::Frontend::held(&emitter, held.bits()).await?;
             }
         }
         // A shortcut the pad claimed (undo while it has ink): taken from

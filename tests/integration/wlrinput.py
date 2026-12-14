@@ -11,7 +11,7 @@ one per line, and answers each with "ok":
                     Return, Delete, End, ...)
     ctrl NAME       the same with Control held
     type TEXT       type the rest of the line (US layout characters only)
-    hold NAME / release NAME    hold Shift or Control down, let it go
+    hold NAME / release NAME    hold Shift, Control or Alt down, let it go
     quit
 
 One keyboard for the whole test, as a seat has: keys from several virtual
@@ -34,6 +34,7 @@ BTN_LEFT = 0x110
 BTN_RIGHT = 0x111
 SHIFT_MASK = 1  # the Shift modifier's bit in an xkb keymap
 CONTROL_MASK = 4  # and Control's
+ALT_MASK = 8  # and Alt's (Mod1)
 
 
 def us_keymap():
@@ -112,7 +113,8 @@ def main():
     # Modifiers held down by "hold", until "release".
     held = 0
     modifier_keys = {"Shift": (uskeys.KEY_LEFTSHIFT, SHIFT_MASK),
-                     "Control": (uskeys.KEY_LEFTCTRL, CONTROL_MASK)}
+                     "Control": (uskeys.KEY_LEFTCTRL, CONTROL_MASK),
+                     "Alt": (uskeys.KEY_LEFTALT, ALT_MASK)}
 
     def press(code, shifted=False):
         nonlocal t

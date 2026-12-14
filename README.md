@@ -73,7 +73,9 @@ side button or eraser end, to erase it. Right-click a candidate (or use
 the pen's side button) to correct its LaTeX before it goes in. Hold Shift
 while clicking a candidate (or pressing its number) to copy it as an
 image, drawn by LaTeX or MathJax if either is installed; a setting pastes
-it too. Drag the grip along its top to move it
+it too. For a long formula, rest the pen at the pad's left or right edge
+until the edge glows: the drawing slides that way. Or drag with Alt held
+to move it. Drag the grip along its top to move it
 and its bottom right corner to resize it; it remembers where you left it.
 Its large-pad button fills most of the screen, to write bigger. With a
 drawing tablet, "Capture the tablet's pen" in InkTeX Settings maps the

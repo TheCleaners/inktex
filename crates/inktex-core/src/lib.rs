@@ -17,5 +17,6 @@ pub mod shortcut;
 pub mod symbols;
 pub mod tablet;
 pub mod tex;
+pub mod view;
 
 pub use tex::{Candidate, Key, KeyResult, Modifiers, TexConfig, TexMode};

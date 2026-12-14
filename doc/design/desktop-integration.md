@@ -153,6 +153,20 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   and then while candidates are shown. A small icon on each candidate
   appears; the buttons are never rebuilt for it, since a button
   replaced under the pointer loses the click.
+- **Room for long formulas:** the canvas is a view of the ink, which is
+  kept in document coordinates. A pen resting at the left or right edge
+  leans on it: hovering (a pen's hover; a mouse pointer never leans, or
+  one left at the edge would slide on and on) or touching and held still.
+  The edge glows more and more for 0.6 s, then the view slides that way,
+  faster the longer the pen stays, no further than keeps the ink in
+  sight. A touch that slid the view draws no more, and is dropped unless
+  it drew before resting. Dragging with the pan key held (Alt by default)
+  pans the view. The lean's rules are the core's (`view.rs`); on GNOME
+  the extension reports the pointer to `inktex-pad --shell`, which runs
+  them and signals the view back. The window pad has no keyboard, so the
+  frontend signals every modifier held while it claims keys
+  (`Frontend1.Held`); the extension tells `inktex-pad --shell` what is
+  held, for the captured pen.
 - **Stroke points:** GTK delivers pointer motion once a frame, merging
   the events in between; the pad takes the merged positions from each
   event's history, so a stroke keeps every point the compositor sent,

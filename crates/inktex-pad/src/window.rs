@@ -10,6 +10,10 @@
 //! Inserting a formula closes the pad, unless the pin keeps it open for
 //! more; either way the canvas glows green for a moment, so the user sees
 //! that it went in.
+//!
+//! The canvas is a view of the ink (`inktex_core::view`): a pen resting at
+//! its left or right edge slides it, and dragging with the pan key held
+//! pans it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -22,6 +26,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use inktex_core::ink::Point;
 use inktex_core::placement::{DEFAULT_CANVAS, Placement};
 use inktex_core::session::Status;
+use inktex_core::view::{Contact, Lean, View};
 
 use crate::debug_enabled;
 use crate::ink::{self, SharedInk};
@@ -29,7 +34,7 @@ use inktex_core::padkeys::{Action, Pick};
 
 struct Pad {
     ink: SharedInk,
-    /// The stroke being drawn, in canvas coordinates.
+    /// The stroke being drawn, in the document.
     current: Vec<Point>,
     start: (f64, f64),
     /// Event time of the session's first point: stroke times count from it.
@@ -64,9 +69,18 @@ struct Pad {
     pen_at: Option<(f64, f64)>,
     /// Why the pen is not captured, while capture is on and it is not.
     pen_notice: Option<&'static str>,
-    /// Shift and Control as the input method last said (the pad has no
+    /// The modifiers as the input method last said (the pad has no
     /// keyboard to know them by).
-    held: (bool, bool),
+    held: inktex_core::Modifiers,
+    /// The part of the ink the canvas shows, and leaning on its edges.
+    view: View,
+    lean: Lean,
+    /// Whether frames tick the lean along.
+    leaning: bool,
+    /// Whether a pen, finger or button is down on the canvas.
+    touching: bool,
+    /// Where a drag with the pan key held was last: it pans the view.
+    panning: Option<(f64, f64)>,
     /// How the candidate being clicked picks it, as it was when pressed:
     /// the keys may be let go before the click ends.
     pressed: Option<Pick>,
@@ -217,7 +231,12 @@ pub fn build(app: &gtk::Application) {
         capture: None,
         pen_at: None,
         pen_notice: None,
-        held: (false, false),
+        held: inktex_core::Modifiers::NONE,
+        view: View::default(),
+        lean: Lean::new(),
+        leaning: false,
+        touching: false,
+        panning: None,
         pressed: None,
     }));
     OPEN.with(|o| *o.borrow_mut() = Rc::downgrade(&pad));
@@ -237,31 +256,83 @@ pub fn build(app: &gtk::Application) {
         let pad = pad.clone();
         drag.connect_drag_begin(move |g, x, y| {
             debug!("drag begin {x:.0} {y:.0}");
-            let first = {
+            let pans = {
                 let mut p = pad.borrow_mut();
                 p.start = (x, y);
+                p.touching = true;
+                pan_key_held(&p, g.current_event().map(|e| e.modifier_state()))
+            };
+            if pans {
+                start_panning(&pad, (x, y));
+                return;
+            }
+            let first = {
+                let mut p = pad.borrow_mut();
                 let t0 = *p.t0.get_or_insert(g.current_event_time());
                 point(g, t0, x, y)
             };
             begin_stroke(&pad, first, eraser(g));
+            lean(&pad, Some((x, y)), Contact::Pressed);
         });
     }
     {
         let pad = pad.clone();
         drag.connect_drag_update(move |g, dx, dy| {
+            let (x, y, panning) = {
+                let p = pad.borrow();
+                (p.start.0 + dx, p.start.1 + dy, p.panning.is_some())
+            };
+            if panning {
+                pan_to(&pad, (x, y));
+                return;
+            }
+            lean(&pad, Some((x, y)), Contact::Pressed);
             let mut p = pad.borrow_mut();
-            let (x, y) = (p.start.0 + dx, p.start.1 + dy);
             let t0 = p.t0.unwrap_or(0);
-            p.current.extend(merged_points(g, t0, x, y));
-            p.current.push(point(g, t0, x, y));
-            p.canvas.queue_draw();
+            let mut points = merged_points(g, t0, x, y);
+            points.push(point(g, t0, x, y));
+            add_points(&mut p, points);
         });
     }
     {
         let pad = pad.clone();
-        drag.connect_drag_end(move |_, _, _| end_stroke(&pad));
+        drag.connect_drag_end(move |_, _, _| {
+            pad.borrow_mut().touching = false;
+            if !stop_panning(&pad) {
+                end_stroke(&pad);
+            }
+        });
     }
     canvas.add_controller(drag);
+    // A pen hovering at an edge leans on it too; a mouse pointer does not.
+    let motion = gtk::EventControllerMotion::new();
+    {
+        let pad = pad.clone();
+        motion.connect_motion(move |c, x, y| {
+            if pad.borrow().touching {
+                return;
+            }
+            let pen = c
+                .current_event()
+                .and_then(|e| e.device_tool())
+                .is_some_and(|t| t.tool_type() != gdk::DeviceToolType::Mouse);
+            let contact = if pen {
+                Contact::Hover
+            } else {
+                Contact::Pointer
+            };
+            lean(&pad, Some((x, y)), contact);
+        });
+    }
+    {
+        let pad = pad.clone();
+        motion.connect_leave(move |_| {
+            if !pad.borrow().touching {
+                lean(&pad, None, Contact::Pointer);
+            }
+        });
+    }
+    canvas.add_controller(motion);
     {
         let weak = Rc::downgrade(&pad);
         let noticed = Rc::downgrade(&pad);
@@ -338,9 +409,9 @@ pub fn build(app: &gtk::Application) {
                     key_pressed(&pad, action);
                 }
             },
-            move |shift, control| {
+            move |held| {
                 if let Some(pad) = modifiers.upgrade() {
-                    set_held(&pad, shift, control);
+                    set_held(&pad, held);
                 }
             },
         );
@@ -402,7 +473,7 @@ fn sync_keys(pad: &Shared) {
     // With no claims the input method stops saying what is held (and
     // starts afresh with the next ones).
     if keys.is_empty() {
-        pad.borrow_mut().held = (false, false);
+        pad.borrow_mut().held = inktex_core::Modifiers::NONE;
     }
     claims.sync(keys);
     let tools = pad.borrow().tools.clone();
@@ -449,10 +520,12 @@ fn key_pressed(pad: &Shared, action: inktex_core::padkeys::Action) {
     }
 }
 
-/// A stroke starts at `first`; `eraser` as `eraser()` says.
+/// A stroke starts at `first` (on the canvas); `eraser` as `eraser()`
+/// says.
 fn begin_stroke(pad: &Shared, first: Point, eraser: Option<bool>) {
     let mut p = pad.borrow_mut();
-    p.current = vec![first];
+    p.current.clear();
+    add_points(&mut p, vec![first]);
     p.erasing = eraser;
     p.looks_erasing =
         eraser == Some(true) || (eraser.is_some() && crate::settings().pad.button_erases);
@@ -466,18 +539,38 @@ fn begin_stroke(pad: &Shared, first: Point, eraser: Option<bool>) {
     p.canvas.queue_draw();
 }
 
-/// The stroke is done: ink, or an erasure.
+/// Canvas points of the stroke being drawn, unless the pen touching has
+/// slid the view (it leans, and draws no more).
+fn add_points(p: &mut Pad, mut points: Vec<Point>) {
+    if p.lean.slid_while_pressed() {
+        return;
+    }
+    p.view.points_to_document(&mut points);
+    p.current.extend(points);
+    p.canvas.queue_draw();
+}
+
+/// The stroke is done: ink, or an erasure. One that only leaned on an
+/// edge is neither.
 fn end_stroke(pad: &Shared) {
-    let (ink, stroke, erasing) = {
+    let (ink, stroke, erasing, leaned) = {
         let mut p = pad.borrow_mut();
         p.looks_erasing = false;
+        let leaned = p.lean.lifted();
         (
             p.ink.clone(),
             std::mem::take(&mut p.current),
             p.erasing.take(),
+            leaned,
         )
     };
+    lean(pad, None, Contact::Pressed);
     if stroke.is_empty() {
+        return;
+    }
+    if leaned && !inktex_core::view::kept_after_lean(&stroke) {
+        debug!("leaned, no ink");
+        pad.borrow().canvas.queue_draw();
         return;
     }
     match erasing {
@@ -511,9 +604,13 @@ fn pen_event(
     };
     match event {
         PenEvent::Hover { x, y } => {
-            let mut p = pad.borrow_mut();
-            p.pen_at = mapping.on_canvas(x, y).then(|| mapping.canvas_point(x, y));
-            p.canvas.queue_draw();
+            let at = mapping.on_canvas(x, y).then(|| mapping.canvas_point(x, y));
+            {
+                let mut p = pad.borrow_mut();
+                p.pen_at = at;
+                p.canvas.queue_draw();
+            }
+            lean(pad, at, Contact::Hover);
         }
         PenEvent::Down {
             x,
@@ -524,8 +621,18 @@ fn pen_event(
         } => {
             let first = at(x, y, t_ms, pressure);
             debug!("pen down {:.0} {:.0}", first.x, first.y);
-            pad.borrow_mut().pen_at = Some((first.x, first.y));
+            let pans = {
+                let mut p = pad.borrow_mut();
+                p.pen_at = Some((first.x, first.y));
+                p.touching = true;
+                pan_key_held(&p, None)
+            };
+            if pans {
+                start_panning(pad, (first.x, first.y));
+                return;
+            }
             begin_stroke(pad, first, eraser);
+            lean(pad, Some((first.x, first.y)), Contact::Pressed);
         }
         PenEvent::Move {
             x,
@@ -533,24 +640,36 @@ fn pen_event(
             pressure,
             t_ms,
         } => {
-            let mut p = pad.borrow_mut();
-            if !p.current.is_empty() {
-                let pt = at(x, y, t_ms, pressure);
+            let pt = at(x, y, t_ms, pressure);
+            let (touching, panning) = {
+                let mut p = pad.borrow_mut();
                 p.pen_at = Some((pt.x, pt.y));
-                p.current.push(pt);
                 p.canvas.queue_draw();
+                (p.touching, p.panning.is_some())
+            };
+            if panning {
+                pan_to(pad, (pt.x, pt.y));
+            } else if touching {
+                lean(pad, Some((pt.x, pt.y)), Contact::Pressed);
+                add_points(&mut pad.borrow_mut(), vec![pt]);
             }
         }
         PenEvent::Up => {
             if let Some(last) = pad.borrow().current.last() {
                 debug!("pen up {:.0} {:.0}", last.x, last.y);
             }
-            end_stroke(pad);
+            pad.borrow_mut().touching = false;
+            if !stop_panning(pad) {
+                end_stroke(pad);
+            }
         }
         PenEvent::Leave => {
-            let mut p = pad.borrow_mut();
-            p.pen_at = None;
-            p.canvas.queue_draw();
+            {
+                let mut p = pad.borrow_mut();
+                p.pen_at = None;
+                p.canvas.queue_draw();
+            }
+            lean(pad, None, Contact::Hover);
         }
     }
 }
@@ -788,6 +907,159 @@ fn merged_points(g: &gtk::GestureDrag, t0: u32, x: f64, y: f64) -> Vec<Point> {
         .collect()
 }
 
+/// The glow of a lean on `edge`: it builds up (`glow` 0 to 1), and is
+/// strongest while the view slides.
+fn edge_glow(
+    cr: &gtk::cairo::Context,
+    w: f64,
+    h: f64,
+    edge: inktex_core::view::Edge,
+    glow: f64,
+    sliding: bool,
+) {
+    use inktex_core::view::Edge;
+    let band = 1.5 * inktex_core::view::band(w);
+    let alpha = if sliding { 0.4 } else { 0.08 + 0.22 * glow };
+    let (x0, x1) = match edge {
+        Edge::Left => (0.0, band),
+        Edge::Right => (w, w - band),
+    };
+    let g = gtk::cairo::LinearGradient::new(x0, 0.0, x1, 0.0);
+    g.add_color_stop_rgba(0.0, 0.2, 0.45, 0.95, alpha);
+    g.add_color_stop_rgba(1.0, 0.2, 0.45, 0.95, 0.0);
+    let _ = cr.set_source(&g);
+    cr.rectangle(x0.min(x1), 0.0, band, h);
+    let _ = cr.fill();
+}
+
+/// A faint shade at each edge the ink goes on past.
+fn edge_shade(cr: &gtk::cairo::Context, w: f64, h: f64, left: bool, right: bool) {
+    let band = 16.0;
+    for (on, x0, x1) in [(left, 0.0, band), (right, w, w - band)] {
+        if !on {
+            continue;
+        }
+        let g = gtk::cairo::LinearGradient::new(x0, 0.0, x1, 0.0);
+        g.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.12);
+        g.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
+        let _ = cr.set_source(&g);
+        cr.rectangle(x0.min(x1), 0.0, band, h);
+        let _ = cr.fill();
+    }
+}
+
+/// Milliseconds on the clock leans are timed by.
+fn now_ms() -> f64 {
+    glib::monotonic_time() as f64 / 1000.0
+}
+
+/// The bounding box of the pad's ink, in the document.
+fn ink_bounds(p: &Pad) -> Option<inktex_core::ink::Rect> {
+    let ink = p.ink.borrow();
+    let strokes = ink.session.document().strokes();
+    inktex_core::view::ink_bounds(strokes.values().map(|s| s.points.as_slice()))
+}
+
+/// The pen (or pointer) is at `at` on the canvas, or has left it: a lean
+/// on an edge builds up, and once it has, a timer slides the view.
+fn lean(pad: &Shared, at: Option<(f64, f64)>, contact: Contact) {
+    if !crate::settings().pad.edge_slide {
+        return;
+    }
+    let start = {
+        let mut p = pad.borrow_mut();
+        let t = now_ms();
+        let before = p.lean.state(t).edge;
+        let width = f64::from(p.canvas.width());
+        p.lean.feed(at, contact, width, t);
+        let after = p.lean.state(t).edge;
+        if after != before {
+            match after {
+                Some(edge) => debug!("leaning {}", edge.name()),
+                None => debug!("not leaning"),
+            }
+            p.canvas.queue_draw();
+        }
+        let start = p.lean.active() && !p.leaning;
+        p.leaning |= start;
+        start
+    };
+    if !start {
+        return;
+    }
+    let weak = Rc::downgrade(pad);
+    let canvas = pad.borrow().canvas.clone();
+    let sliding = std::cell::Cell::new(false);
+    // A timer, not frames: a compositor may send a surface no frame
+    // callbacks, and the slide goes on all the same.
+    glib::timeout_add_local(Duration::from_millis(16), move || {
+        let Some(pad) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        let mut p = pad.borrow_mut();
+        let t = now_ms();
+        let size = (f64::from(canvas.width()), f64::from(canvas.height()));
+        let bounds = ink_bounds(&p);
+        let before = p.view;
+        let view = p.lean.tick(before, t, size, bounds);
+        p.view = view;
+        let now = p.lean.state(t);
+        if now.sliding && !sliding.get() {
+            debug!("sliding {}", now.edge.map_or("", |e| e.name()));
+        }
+        if sliding.get() && !now.sliding {
+            debug!("view at {:.0} {:.0}", view.x, view.y);
+        }
+        sliding.set(now.sliding);
+        canvas.queue_draw();
+        if p.lean.active() {
+            glib::ControlFlow::Continue
+        } else {
+            p.leaning = false;
+            glib::ControlFlow::Break
+        }
+    });
+}
+
+/// Whether the pan key is held: as the input method says, or as the
+/// event says (`state`), where the compositor tells the pad.
+fn pan_key_held(p: &Pad, state: Option<gdk::ModifierType>) -> bool {
+    let key = crate::settings().pad.pan_key;
+    let mut held = p.held;
+    if let Some(state) = state {
+        held.alt |= state.contains(gdk::ModifierType::ALT_MASK);
+        held.super_ |= state.contains(gdk::ModifierType::SUPER_MASK);
+    }
+    key.held(held)
+}
+
+/// A drag with the pan key held starts at `at` on the canvas.
+fn start_panning(pad: &Shared, at: (f64, f64)) {
+    debug!("panning");
+    pad.borrow_mut().panning = Some(at);
+}
+
+/// The panning drag is at `at`: the ink follows it.
+fn pan_to(pad: &Shared, at: (f64, f64)) {
+    let mut p = pad.borrow_mut();
+    let Some(last) = p.panning else { return };
+    let size = (f64::from(p.canvas.width()), f64::from(p.canvas.height()));
+    let bounds = ink_bounds(&p);
+    p.view = p.view.panned(at.0 - last.0, at.1 - last.1, size, bounds);
+    p.panning = Some(at);
+    p.canvas.queue_draw();
+}
+
+/// The drag ended: whether it was panning.
+fn stop_panning(pad: &Shared) -> bool {
+    let mut p = pad.borrow_mut();
+    if p.panning.take().is_none() {
+        return false;
+    }
+    debug!("view at {:.0} {:.0}", p.view.x, p.view.y);
+    true
+}
+
 fn draw(pad: &Pad, cr: &gtk::cairo::Context, w: i32, h: i32) {
     cr.set_source_rgb(1.0, 1.0, 1.0);
     cr.rectangle(0.0, 0.0, f64::from(w), f64::from(h));
@@ -800,14 +1072,27 @@ fn draw(pad: &Pad, cr: &gtk::cairo::Context, w: i32, h: i32) {
             let _ = cr.fill();
         }
     }
+    let (w, h) = (f64::from(w), f64::from(h));
+    let ink = pad.ink.borrow();
+    let strokes = ink.session.document().strokes();
+    let bounds = inktex_core::view::ink_bounds(strokes.values().map(|s| s.points.as_slice()));
+    // Ink beyond the left or right edge: a faint shade there.
+    if let Some(b) = bounds {
+        let (left, right) = (b.x0 < pad.view.x, b.x1 > pad.view.x + w);
+        edge_shade(cr, w, h, left, right);
+    }
+    let leaning = pad.lean.state(now_ms());
+    if let Some(edge) = leaning.edge {
+        edge_glow(cr, w, h, edge, leaning.glow, leaning.sliding);
+    }
+    let _ = cr.save();
+    cr.translate(-pad.view.x, -pad.view.y);
     cr.set_source_rgb(0.0, 0.0, 0.0);
     cr.set_line_width(3.0);
     cr.set_line_cap(gtk::cairo::LineCap::Round);
     cr.set_line_join(gtk::cairo::LineJoin::Round);
-    let ink = pad.ink.borrow();
-    let strokes = ink.session.document().strokes().values().map(|s| &s.points);
-    for points in strokes {
-        polyline(cr, points);
+    for stroke in strokes.values() {
+        polyline(cr, &stroke.points);
     }
     if pad.looks_erasing {
         // An eraser's path: wide, faint red.
@@ -815,6 +1100,7 @@ fn draw(pad: &Pad, cr: &gtk::cairo::Context, w: i32, h: i32) {
         cr.set_line_width(2.0 * inktex_core::erase::ERASER_RADIUS);
     }
     polyline(cr, &pad.current);
+    let _ = cr.restore();
     // The captured pen, hovering or drawing: a ring where it is.
     if let Some((x, y)) = pad.pen_at {
         cr.set_source_rgba(0.2, 0.4, 0.9, 0.7);
@@ -856,8 +1142,12 @@ fn eraser(g: &gtk::GestureDrag) -> Option<bool> {
 /// Shows the session's state: status line and candidate buttons.
 fn refresh(pad: &Shared) {
     let (status, candidates, pen_notice) = {
-        let p = pad.borrow();
+        let mut p = pad.borrow_mut();
         p.canvas.queue_draw();
+        // No ink: the view starts over.
+        if p.ink.borrow().session.document().is_empty() && p.current.is_empty() {
+            p.view = View::default();
+        }
         let ink = p.ink.borrow();
         (ink.session.status(), ink.session.candidates(), p.pen_notice)
     };
@@ -1023,18 +1313,18 @@ fn stop_correcting(pad: &Shared) -> Option<(usize, String)> {
 fn pick_mode(pad: &Shared, clicked: (bool, bool)) -> Pick {
     let held = pad.borrow().held;
     Pick::of(
-        held.0 || clicked.0,
-        held.1 || clicked.1,
+        held.shift || clicked.0,
+        held.control || clicked.1,
         ink::images_available(),
     )
 }
 
-/// Shift or Control changed (the input method says): the candidates show
-/// how a click picks them. Only their badges change: buttons replaced
+/// The modifiers held changed (the input method says): the candidates
+/// show how a click picks them. Only their badges change: buttons replaced
 /// under the pointer would lose a click.
-fn set_held(pad: &Shared, shift: bool, control: bool) {
+fn set_held(pad: &Shared, held: inktex_core::Modifiers) {
     let before = pick_mode(pad, (false, false));
-    pad.borrow_mut().held = (shift, control);
+    pad.borrow_mut().held = held;
     let now = pick_mode(pad, (false, false));
     if now == before {
         return;

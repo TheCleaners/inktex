@@ -183,19 +183,25 @@ impl Pick {
     }
 }
 
-/// Shift and Control after a key event: frontends see the state from
+/// The modifiers held after a key event: frontends see the state from
 /// before the event, so a modifier key's own press or release is applied
-/// to it. `None` for keys that are no Shift or Control.
-pub fn held_after(keysym: u32, released: bool, before: Modifiers) -> Option<(bool, bool)> {
-    let (mut shift, mut control) = (before.shift, before.control);
+/// to it. `None` for keys that are no modifier: Shift, Control, Alt (or
+/// Meta) and Super.
+pub fn held_after(keysym: u32, released: bool, before: Modifiers) -> Option<Modifiers> {
+    let mut held = before;
+    let down = !released;
     match keysym {
         // Shift_L, Shift_R
-        0xffe1 | 0xffe2 => shift = !released,
+        0xffe1 | 0xffe2 => held.shift = down,
         // Control_L, Control_R
-        0xffe3 | 0xffe4 => control = !released,
+        0xffe3 | 0xffe4 => held.control = down,
+        // Meta_L, Meta_R, Alt_L, Alt_R
+        0xffe7..=0xffea => held.alt = down,
+        // Super_L, Super_R
+        0xffeb | 0xffec => held.super_ = down,
         _ => return None,
     }
-    Some((shift, control))
+    Some(held)
 }
 
 /// Whether an image picked with `action` is also pasted: Shift pastes
@@ -410,13 +416,15 @@ mod tests {
             shift: true,
             ..Modifiers::NONE
         };
-        assert_eq!(
-            held_after(0xffe1, false, Modifiers::NONE),
-            Some((true, false))
-        );
-        assert_eq!(held_after(0xffe4, false, shift), Some((true, true)));
-        assert_eq!(held_after(0xffe2, true, shift), Some((false, false)));
+        assert_eq!(held_after(0xffe1, false, Modifiers::NONE), Some(shift));
+        let both = held_after(0xffe4, false, shift).unwrap();
+        assert!(both.shift && both.control);
+        assert_eq!(held_after(0xffe2, true, shift), Some(Modifiers::NONE));
         assert_eq!(held_after(0x31, false, shift), None, "not a modifier");
+        let alt = held_after(0xffe9, false, Modifiers::NONE).unwrap();
+        assert!(alt.alt && !alt.shift);
+        assert!(held_after(0xffeb, false, alt).unwrap().super_);
+        assert_eq!(held_after(0xffea, true, alt), Some(Modifiers::NONE));
     }
 
     #[test]

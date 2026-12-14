@@ -43,6 +43,21 @@ turned off, does drawing with a pen's side button held or with the right
 or middle mouse button; the path shows in faint red while drawn.
 Undo brings erased strokes back.
 .PP
+For a long formula, the drawing moves.
+Rest the pen at the left or right edge of the canvas, hovering or
+touching and held still: the edge glows, more and more, and then the
+drawing slides that way, slowly at first, while the pen stays there.
+Writing on at the edge does not slide it, and the resting pen draws
+nothing.
+Dragging on the canvas with the pan key held
+.RB ( Alt
+by default) moves the drawing with the pointer.
+A faint shade at an edge shows that the ink goes on past it.
+The formula is recognized whole, whatever the canvas shows; an empty pad
+starts at its beginning again.
+Both can be changed or turned off with
+.BR inktex\-settings (1).
+.PP
 While the pad has ink, the undo shortcut
 .RB ( Ctrl+Z
 by default; see

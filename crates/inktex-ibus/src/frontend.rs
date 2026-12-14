@@ -7,8 +7,9 @@
 //! The window pad claims shortcuts while it has ink (undo): the engines
 //! take those keys from the application and the service signals them to
 //! the pad. A claim ends when the pad releases it or leaves the bus. While
-//! there are claims, the service also signals Shift and Control being
-//! pressed and released, so the pad can show what a click will do.
+//! there are claims, the service also signals modifiers being pressed and
+//! released, so the pad can show what a click will do, and pan with the
+//! pan key.
 
 use std::sync::{Arc, Mutex};
 
@@ -44,8 +45,8 @@ pub struct Focus {
     /// Shortcuts claimed by the pad: its bus name, the shortcut as
     /// written, and parsed.
     claims: Vec<(String, String, Shortcut)>,
-    /// Shift and Control as last signalled to the pad.
-    pad_modifiers: (bool, bool),
+    /// The modifiers as last signalled to the pad.
+    pad_modifiers: Modifiers,
     /// The session bus connection, where the service signals shortcuts.
     pub session: Option<Connection>,
 }
@@ -120,7 +121,7 @@ impl Focus {
         // Without claims the pad is told nothing, and forgets what it was
         // told: the next claims start from nothing held.
         if self.claims.is_empty() {
-            self.pad_modifiers = (false, false);
+            self.pad_modifiers = Modifiers::NONE;
         }
     }
 
@@ -134,14 +135,14 @@ impl Focus {
             .map(|(_, text, _)| text.clone())
     }
 
-    /// Shift and Control after this key event, if the pad should be told:
-    /// it has claims, and they changed.
+    /// The modifiers held after this key event, if the pad should be
+    /// told: it has claims, and they changed.
     pub fn modifiers_changed(
         &mut self,
         keysym: u32,
         released: bool,
         before: Modifiers,
-    ) -> Option<(bool, bool)> {
+    ) -> Option<Modifiers> {
         let held = inktex_core::padkeys::held_after(keysym, released, before)?;
         if self.claims.is_empty() || held == self.pad_modifiers {
             return None;
@@ -253,6 +254,11 @@ impl Frontend {
         shift: bool,
         control: bool,
     ) -> zbus::Result<()>;
+
+    /// A modifier was pressed or released, while the pad has claims: all
+    /// of them held now, as bits (Shift 1, Control 2, Alt 4, Super 8).
+    #[zbus(signal)]
+    pub async fn held(emitter: &SignalEmitter<'_>, modifiers: u32) -> zbus::Result<()>;
 }
 
 #[cfg(test)]
@@ -361,15 +367,18 @@ mod tests {
         assert_eq!(f.claimed(0x21, 2, shift).as_deref(), Some("<Shift>1"));
         assert_eq!(
             f.modifiers_changed(0xffe1, false, Modifiers::NONE),
-            Some((true, false))
+            Some(shift)
         );
         // Repeats of a held key change nothing.
         assert_eq!(f.modifiers_changed(0xffe1, false, shift), None);
         assert_eq!(f.modifiers_changed(0x21, false, shift), None);
         assert_eq!(
             f.modifiers_changed(0xffe1, true, shift),
-            Some((false, false))
+            Some(Modifiers::NONE)
         );
+        // Alt too (the pad pans with it).
+        let alt = f.modifiers_changed(0xffe9, false, Modifiers::NONE);
+        assert!(alt.is_some_and(|m| m.alt));
         // Claims ending forget Shift: pressed again under new claims, it
         // is told again.
         assert!(

@@ -432,6 +432,35 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     shown = re.findall(r"\\\\stub\{(\w+)\}", more)
     checks.eq("the answer stays first, the alternative after it",
               [shown[0].isdigit(), shown[1:]], [True, ["alternative"]])
+    # Leaning: the button held still at the right edge builds up, then
+    # slides the drawing left, for more room; the touch itself is no ink.
+    def views():
+        return [line for line in pad.lines if line.startswith("inktex-pad: view at ")]
+
+    keys.send(f"move {x + w - 4} {y + h // 2}")
+    keys.send("down")
+    pad.until(lambda line: line == "inktex-pad: sliding right", "the slide", timeout=10)
+    time.sleep(0.5)
+    keys.send("up")
+    pad.until(lambda line: line == "inktex-pad: leaned, no ink", "the lean dropped")
+    slid = float(pad.until(lambda line: len(views()) == 1 and line in views(),
+                           "where the slide left the view").split()[3])
+    checks.true("held still at the right edge, the pad slides its drawing, drawing nothing",
+                slid > 0 and "inktex-pad: leaning right" in pad.lines)
+    # Panning: a drag with Alt held (as fcitx5 tells the pad) moves the
+    # drawing with it.
+    keys.send("hold Alt")
+    time.sleep(0.3)
+    keys.send(f"move {x + w // 2} {y + h // 2}")
+    keys.send("down")
+    for i in range(1, 6):
+        keys.send(f"move {x + w // 2 + i * 20} {y + h // 2}")
+    keys.send("up")
+    keys.send("release Alt")
+    panned = float(pad.until(lambda line: len(views()) == 2 and line == views()[1],
+                             "the view after panning").split()[3])
+    checks.true("dragging with Alt held pans the drawing back",
+                abs(panned - (slid - 100)) < 2 and "inktex-pad: panning" in pad.lines)
     # For looking at the pad: INKTEX_TEST_SCREENSHOT=out.png (sway; needs grim).
     shot = os.environ.get("INKTEX_TEST_SCREENSHOT")
     if shot and compositor == "sway":

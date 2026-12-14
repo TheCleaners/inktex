@@ -3,6 +3,11 @@
 //! the application. The extension only draws: this program, started as
 //! `inktex-pad --shell` by D-Bus activation, holds the ink behind
 //! `org.inktex.Ink1` and does everything else, as the window does.
+//!
+//! The view of the ink is decided here too: the extension reports where
+//! the pointer is (`Pointer`) and drags with the pan key (`Pan`), and
+//! draws what `View` signals. Strokes come and go in document
+//! coordinates.
 
 use gtk4::glib;
 use inktex_core::ink::Point;
@@ -11,6 +16,7 @@ use zbus::message::Type;
 use zbus::{Connection, Message};
 
 use crate::ink::{self, SharedInk};
+use inktex_core::view::{Contact, Lean, View};
 
 pub const BUS_NAME: &str = "org.inktex.Ink";
 pub const OBJECT_PATH: &str = "/org/inktex/Ink1";
@@ -95,6 +101,7 @@ async fn run() -> Result<(), String> {
         let weak = std::rc::Rc::downgrade(&ink);
         ink::set_listener(&ink, move || {
             let Some(ink) = weak.upgrade() else { return };
+            reset_view_if_empty(&conn, &ink);
             let state = ink::state(&ink);
             debug!("status {} candidates {:?}", state.0, state.2);
             let undo_key = ink::undo_key(&ink).unwrap_or_default();
@@ -167,6 +174,189 @@ thread_local! {
     static PEN_NOTICE: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
 }
 
+/// The canvas's view of the ink, as in the window (`window.rs`).
+#[derive(Default)]
+struct ViewState {
+    view: View,
+    lean: Lean,
+    /// Whether a timer ticks the lean along.
+    ticking: bool,
+    /// Where a drag with the pan key held was last.
+    panning: Option<(f64, f64)>,
+    /// The modifiers held, as the extension says (for the captured pen).
+    held: inktex_core::Modifiers,
+    /// The touch that ended leaned on an edge: its stroke is ink only if
+    /// more than the resting pen.
+    leaned: bool,
+}
+
+thread_local! {
+    static VIEW: std::cell::RefCell<ViewState> = std::cell::RefCell::default();
+}
+
+fn now_ms() -> f64 {
+    glib::monotonic_time() as f64 / 1000.0
+}
+
+fn canvas_size() -> (f64, f64) {
+    let (w, h) = CANVAS.with(|c| c.get());
+    (f64::from(w), f64::from(h))
+}
+
+fn ink_bounds(ink: &SharedInk) -> Option<inktex_core::ink::Rect> {
+    let ink = ink.borrow();
+    let strokes = ink.session.document().strokes();
+    inktex_core::view::ink_bounds(strokes.values().map(|s| s.points.as_slice()))
+}
+
+/// Signals the view: its corner in the document, the edge leaned on
+/// ("" for none), how far the lean has built up, and whether it slides.
+fn emit_view(conn: &Connection) {
+    let (view, leaning) = VIEW.with(|v| {
+        let v = v.borrow();
+        (v.view, v.lean.state(now_ms()))
+    });
+    let edge = leaning.edge.map_or("", |e| e.name());
+    let conn = conn.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let _ = conn
+            .emit_signal(
+                None::<()>,
+                OBJECT_PATH,
+                INTERFACE,
+                "View",
+                &(view.x, view.y, edge, leaning.glow, leaning.sliding),
+            )
+            .await;
+    });
+}
+
+/// The pen (or pointer) is at `at` on the canvas, or has left it: a lean
+/// builds up, and once it has, a timer slides the view.
+fn lean(conn: &Connection, ink: &SharedInk, at: Option<(f64, f64)>, contact: Contact) {
+    if !crate::settings().pad.edge_slide {
+        return;
+    }
+    let (changed, start) = VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        let t = now_ms();
+        let before = v.lean.state(t).edge;
+        v.lean.feed(at, contact, canvas_size().0, t);
+        let after = v.lean.state(t).edge;
+        if after != before {
+            match after {
+                Some(edge) => debug!("leaning {}", edge.name()),
+                None => debug!("not leaning"),
+            }
+        }
+        let start = v.lean.active() && !v.ticking;
+        v.ticking |= start;
+        (after != before, start)
+    });
+    if changed {
+        emit_view(conn);
+    }
+    if !start {
+        return;
+    }
+    let conn = conn.clone();
+    let weak = std::rc::Rc::downgrade(ink);
+    let sliding = std::cell::Cell::new(false);
+    glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+        let Some(ink) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        let bounds = ink_bounds(&ink);
+        let (now, view, active) = VIEW.with(|v| {
+            let mut v = v.borrow_mut();
+            let t = now_ms();
+            let before = v.view;
+            let view = v.lean.tick(before, t, canvas_size(), bounds);
+            v.view = view;
+            let active = v.lean.active();
+            v.ticking = active;
+            (v.lean.state(t), view, active)
+        });
+        if now.sliding && !sliding.get() {
+            debug!("sliding {}", now.edge.map_or("", |e| e.name()));
+        }
+        if sliding.get() && !now.sliding {
+            debug!("view at {:.0} {:.0}", view.x, view.y);
+        }
+        sliding.set(now.sliding);
+        emit_view(&conn);
+        if active {
+            glib::ControlFlow::Continue
+        } else {
+            glib::ControlFlow::Break
+        }
+    });
+}
+
+/// A drag with the pan key held: "start", "move" or "end", at `at` on the
+/// canvas.
+fn pan(conn: &Connection, ink: &SharedInk, phase: &str, at: (f64, f64)) {
+    let bounds = ink_bounds(ink);
+    let ended = VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        match (phase, v.panning) {
+            ("start", _) => {
+                debug!("panning");
+                v.panning = Some(at);
+                None
+            }
+            ("move", Some(last)) => {
+                v.view = v
+                    .view
+                    .panned(at.0 - last.0, at.1 - last.1, canvas_size(), bounds);
+                v.panning = Some(at);
+                None
+            }
+            ("end", Some(_)) => {
+                v.panning = None;
+                Some(v.view)
+            }
+            _ => None,
+        }
+    });
+    if let Some(view) = ended {
+        debug!("view at {:.0} {:.0}", view.x, view.y);
+    }
+    emit_view(conn);
+}
+
+/// Whether the pan key is held, as the extension last said.
+fn pan_key_held() -> bool {
+    VIEW.with(|v| crate::settings().pad.pan_key.held(v.borrow().held))
+}
+
+/// A touch ended: whether its stroke is ink (it is, unless it only leaned
+/// on an edge).
+fn lifted_stroke_is_ink(points: &[Point]) -> bool {
+    let leaned = VIEW.with(|v| std::mem::take(&mut v.borrow_mut().leaned));
+    if leaned && !inktex_core::view::kept_after_lean(points) {
+        debug!("leaned, no ink");
+        return false;
+    }
+    true
+}
+
+/// No ink: the view starts over.
+fn reset_view_if_empty(conn: &Connection, ink: &SharedInk) {
+    if !ink.borrow().session.document().is_empty() {
+        return;
+    }
+    let moved = VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        let moved = v.view != View::default();
+        v.view = View::default();
+        moved
+    });
+    if moved {
+        emit_view(conn);
+    }
+}
+
 fn set_canvas(p: &Placement) {
     CANVAS.with(|c| c.set((p.canvas_width, p.canvas_height)));
 }
@@ -177,8 +367,11 @@ fn set_canvas(p: &Placement) {
 /// `up` or `leave`, in canvas coordinates, and whether the stroke erases.
 fn capture_pen(conn: &Connection, ink: &SharedInk) -> Option<crate::pen::Capture> {
     use inktex_core::tablet::{Mapping, PenEvent};
-    // The stroke being drawn, and whether it erases (as `eraser()` says).
+    // The stroke being drawn (in the document), and whether it erases
+    // (as `eraser()` says).
     type Stroke = (Vec<Point>, Option<bool>);
+    // Whether the pen is panning (it touched with the pan key held).
+    let panning = std::cell::Cell::new(false);
     let stroke: std::rc::Rc<std::cell::RefCell<Option<Stroke>>> = Default::default();
     let conn_notice = conn.clone();
     let conn = conn.clone();
@@ -191,11 +384,33 @@ fn capture_pen(conn: &Connection, ink: &SharedInk) -> Option<crate::pen::Capture
         let looks_erasing = |eraser: Option<bool>| {
             eraser == Some(true) || (eraser.is_some() && crate::settings().pad.button_erases)
         };
+        let view = VIEW.with(|v| v.borrow().view);
         let signal = match event {
             PenEvent::Hover { x, y } if mapping.on_canvas(x, y) => {
-                Some(("hover", mapping.canvas_point(x, y), false))
+                let at = mapping.canvas_point(x, y);
+                lean(&conn, &ink, Some(at), Contact::Hover);
+                Some(("hover", at, false))
             }
-            PenEvent::Hover { .. } | PenEvent::Leave => Some(("leave", (0.0, 0.0), false)),
+            PenEvent::Hover { .. } | PenEvent::Leave => {
+                lean(&conn, &ink, None, Contact::Hover);
+                Some(("leave", (0.0, 0.0), false))
+            }
+            PenEvent::Down { x, y, .. } if pan_key_held() => {
+                let at = mapping.canvas_point(x, y);
+                panning.set(true);
+                pan(&conn, &ink, "start", at);
+                Some(("hover", at, false))
+            }
+            PenEvent::Move { x, y, .. } if panning.get() => {
+                let at = mapping.canvas_point(x, y);
+                pan(&conn, &ink, "move", at);
+                Some(("hover", at, false))
+            }
+            PenEvent::Up if panning.get() => {
+                panning.set(false);
+                pan(&conn, &ink, "end", (0.0, 0.0));
+                None
+            }
             PenEvent::Down {
                 x,
                 y,
@@ -206,10 +421,12 @@ fn capture_pen(conn: &Connection, ink: &SharedInk) -> Option<crate::pen::Capture
                 let (x, y) = mapping.canvas_point(x, y);
                 debug!("pen down {x:.0} {y:.0}");
                 ink::pen_down(&ink);
+                lean(&conn, &ink, Some((x, y)), Contact::Pressed);
+                let (dx, dy) = view.to_document(x, y);
                 *current = Some((
                     vec![Point {
-                        x,
-                        y,
+                        x: dx,
+                        y: dy,
                         t_ms,
                         pressure,
                     }],
@@ -222,24 +439,37 @@ fn capture_pen(conn: &Connection, ink: &SharedInk) -> Option<crate::pen::Capture
                 y,
                 pressure,
                 t_ms,
-            } => current.as_mut().map(|(points, eraser)| {
+            } => {
                 let (x, y) = mapping.canvas_point(x, y);
-                points.push(Point {
-                    x,
-                    y,
-                    t_ms,
-                    pressure,
-                });
-                ("move", (x, y), looks_erasing(*eraser))
-            }),
+                if current.is_some() {
+                    lean(&conn, &ink, Some((x, y)), Contact::Pressed);
+                }
+                // A pen that slid the view leans: it draws no more.
+                let slid = VIEW.with(|v| v.borrow().lean.slid_while_pressed());
+                current.as_mut().filter(|_| !slid).map(|(points, eraser)| {
+                    let (dx, dy) = view.to_document(x, y);
+                    points.push(Point {
+                        x: dx,
+                        y: dy,
+                        t_ms,
+                        pressure,
+                    });
+                    ("move", (x, y), looks_erasing(*eraser))
+                })
+            }
             PenEvent::Up => current.take().map(|(points, eraser)| {
                 let last = points.last().map_or((0.0, 0.0), |p| (p.x, p.y));
                 debug!("pen up {:.0} {:.0}", last.0, last.1);
-                match eraser {
-                    Some(end) => ink::eraser_stroke(&ink, points, end),
-                    None => ink::add_stroke(&ink, points),
+                let leaned = VIEW.with(|v| v.borrow_mut().lean.lifted());
+                VIEW.with(|v| v.borrow_mut().leaned = leaned);
+                lean(&conn, &ink, None, Contact::Pressed);
+                if lifted_stroke_is_ink(&points) {
+                    match eraser {
+                        Some(end) => ink::eraser_stroke(&ink, points, end),
+                        None => ink::add_stroke(&ink, points),
+                    }
                 }
-                ("up", last, false)
+                ("up", view.to_canvas(last.0, last.1), false)
             }),
         };
         if let Some((kind, at, erasing)) = signal {
@@ -327,11 +557,51 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
     let answered = match member.as_str() {
         "AddStroke" => match body.deserialize::<StrokePoints>() {
             Ok(points) => {
-                ink::add_stroke(ink, to_points(points));
+                let points = to_points(points);
+                if lifted_stroke_is_ink(&points) {
+                    ink::add_stroke(ink, points);
+                }
                 reply(conn, &header, &()).await
             }
             Err(e) => invalid(conn, &header, e).await,
         },
+        "Pointer" => match body.deserialize::<(String, f64, f64)>() {
+            Ok((kind, x, y)) => {
+                match kind.as_str() {
+                    "hover" => lean(conn, ink, Some((x, y)), Contact::Hover),
+                    "pointer" => lean(conn, ink, Some((x, y)), Contact::Pointer),
+                    "pressed" => lean(conn, ink, Some((x, y)), Contact::Pressed),
+                    "lift" => {
+                        let leaned = VIEW.with(|v| v.borrow_mut().lean.lifted());
+                        VIEW.with(|v| v.borrow_mut().leaned = leaned);
+                        lean(conn, ink, None, Contact::Pressed);
+                    }
+                    _ => lean(conn, ink, None, Contact::Pointer),
+                }
+                reply(conn, &header, &()).await
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
+        "Pan" => match body.deserialize::<(String, f64, f64)>() {
+            Ok((phase, x, y)) => {
+                pan(conn, ink, &phase, (x, y));
+                reply(conn, &header, &()).await
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
+        "SetHeld" => match body.deserialize::<u32>() {
+            Ok(bits) => {
+                VIEW.with(|v| v.borrow_mut().held = inktex_core::Modifiers::from_bits(bits));
+                reply(conn, &header, &()).await
+            }
+            Err(e) => invalid(conn, &header, e).await,
+        },
+        "GetView" => {
+            let view = VIEW.with(|v| v.borrow().view);
+            let pad = crate::settings().pad;
+            let pan_key = pad.pan_key.name();
+            reply(conn, &header, &(view.x, view.y, pan_key)).await
+        }
         "EraseStroke" => match body.deserialize::<(StrokePoints, bool)>() {
             Ok((points, eraser_end)) => {
                 ink::eraser_stroke(ink, to_points(points), eraser_end);

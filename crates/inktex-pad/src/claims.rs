@@ -4,9 +4,9 @@
 //! the pad claims them from the frontend (`org.inktex.Frontend1.Claim`),
 //! which takes them from the application and signals each press
 //! (`ShortcutPressed`). Keys the pad does not hold go to the application.
-//! While it holds any, the frontend also says when Shift or Control is
-//! pressed or released (`Modifiers`): the pad has no keyboard, so it
-//! learns them only so, to show that a click picks as an image.
+//! While it holds any, the frontend also says which modifiers are held
+//! (`Held`): the pad has no keyboard, so it learns them only so, to show
+//! that a click picks as an image, and to pan with the pan key.
 //! The GNOME Shell extension holds the keys itself (`Ink1.Keys`).
 
 use std::cell::RefCell;
@@ -39,7 +39,7 @@ impl Claims {
         &self,
         wanted: impl Fn() -> Vec<(String, Action)> + 'static,
         on_key: impl Fn(Action) + 'static,
-        on_modifiers: impl Fn(bool, bool) + 'static,
+        on_modifiers: impl Fn(inktex_core::Modifiers) + 'static,
     ) {
         let this = self.clone();
         glib::MainContext::default().spawn_local(async move {
@@ -79,9 +79,9 @@ impl Claims {
                     continue;
                 }
                 let member = header.member().map(|m| m.to_string()).unwrap_or_default();
-                if member == "Modifiers" {
-                    if let Ok((shift, control)) = msg.body().deserialize::<(bool, bool)>() {
-                        on_modifiers(shift, control);
+                if member == "Held" {
+                    if let Ok(bits) = msg.body().deserialize::<u32>() {
+                        on_modifiers(inktex_core::Modifiers::from_bits(bits));
                     }
                     continue;
                 }

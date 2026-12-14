@@ -206,11 +206,12 @@ void Engine::claimedKey(fcitx::KeyEvent &event) {
     const auto key = event.rawKey();
     const auto sym = static_cast<std::uint32_t>(key.sym());
     const auto mods = modifiers(key.states());
-    // Shift and Control: the pad shows what a click will do. The keys
-    // still go on to the application.
+    // Modifiers: the pad shows what a click will do, and pans with the
+    // pan key. The keys still go on to the application.
     if (const auto held = inktex_held_after(sym, event.isRelease(), mods);
         held >= 0 && held != padModifiers_) {
         padModifiers_ = held;
+        service_.heldChanged(static_cast<std::uint32_t>(held));
         service_.modifiersChanged((held & INKTEX_MOD_SHIFT) != 0,
                                   (held & INKTEX_MOD_CONTROL) != 0);
     }

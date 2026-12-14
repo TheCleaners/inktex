@@ -92,6 +92,20 @@ Drawing with a pen's side button held, or with the right or middle mouse
 button, erases every stroke the path touches.
 Off, those draw ink.
 A pen's eraser end erases either way.
+.TP
+.B Slide at the edges
+Resting the pen at the left or right edge of the pad, hovering or touching
+and held still, slides the drawing that way once the edge's glow has built
+up (see
+.BR inktex\-pad (1)).
+.TP
+.B Pan key
+Dragging on the pad with this key held moves the drawing:
+.BR Alt ,
+.BR Super ,
+or
+.B None
+to turn panning off.
 .SS Tablet
 .TP
 .B Capture the tablet's pen
@@ -143,6 +157,8 @@ scribble_erases = true  # scribbling over ink erases it
 button_erases = true    # side buttons (right, middle) erase
 pen_capture = false   # the open pad takes a tablet's pen
 pen_tablet = ""       # whose pen, "256c:0064"; "": any tablet
+edge_slide = true     # resting at an edge slides the drawing
+pan_key = "alt"       # alt, super or none: drag to pan
 .sp
 [images]
 renderer = "auto"     # auto, latex or mathjax

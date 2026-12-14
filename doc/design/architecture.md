@@ -219,6 +219,11 @@ org.inktex.Frontend1            (bus name org.inktex.Frontend, object
       claims (inktex-core's padkeys::held_after); the window pad, which
       has no keyboard, shows from it that a click picks a candidate as an
       image. When the claims end, the frontend forgets what it said
+  signal Held(u modifiers)
+      sent with Modifiers, for any modifier pressed or released while the
+      caller has claims: all the modifiers held, as bits (Shift 1,
+      Control 2, Alt or Meta 4, Super 8; inktex-core's Modifiers::bits).
+      The window pad pans its drawing with the pan key
   Paste()
       presses Control+V for the focused input context (the window pad
       pastes an image it put on the clipboard)
@@ -232,9 +237,32 @@ org.inktex.Frontend1            (bus name org.inktex.Frontend, object
 org.inktex.Ink1                 (bus name org.inktex.Ink, object
                                  /org/inktex/Ink1; inktex-pad --shell, for
                                  the GNOME Shell extension)
-  AddStroke(a(dddd) points)     a finished stroke: (x, y, t_ms, pressure);
-                                a scribble over ink erases what it covers
-                                instead (when the settings say so)
+  AddStroke(a(dddd) points)     a finished stroke: (x, y, t_ms, pressure),
+                                in the document (the canvas point plus
+                                the view's corner, View); a scribble over
+                                ink erases what it covers instead (when
+                                the settings say so). After a touch that
+                                only leaned on an edge, it is dropped
+  Pointer(s kind, d x, d y)     where the pointer is on the canvas, for
+                                leaning on its edges (inktex-core's
+                                view::Lean): `hover` (a pen above it),
+                                `pointer` (a mouse, which never leans),
+                                `pressed` (drawing), `lift` (the touch
+                                ended; sent before its AddStroke), `leave`
+  Pan(s phase, d x, d y)        a drag with the pan key held: `start`,
+                                `move` or `end`, on the canvas; the
+                                drawing follows it
+  SetHeld(u modifiers)          the modifiers held, as Frontend1.Held's
+                                bits: the captured pen pans with the pan key
+  GetView() -> (d x, d y, s pan_key)
+  signal View(d x, d y, s edge, d glow, b sliding)
+      the document point at the canvas's top left corner; the edge leaned
+      on (`left`, `right`, or empty), how far the lean has built up (0 to
+      1), and whether the drawing slides. Sent as they change, each frame
+      while a lean builds up or slides. The extension draws the ink
+      shifted by the view, the lean's glow, and stops adding points to a
+      stroke once the view slides under it. pan_key is the setting
+      (`alt`, `super` or `none`)
   EraseStroke(a(dddd) points, b eraser_end)
       a stroke drawn with an eraser: a pen's eraser end (true), or a side
       button (false), which erases only when the settings say so and is
@@ -335,8 +363,9 @@ org.inktex.Shell1               (bus name org.inktex.Shell, object
 
 ## Shared conventions
 
-- Stroke coordinates are logical pixels with the origin at the pad's top-left
-  corner. Time is milliseconds since the first point of the session. Pressure
+- Stroke coordinates are logical pixels in the document: the origin is the
+  pad's top-left corner as it first opens, and the canvas shows the
+  document from the view's corner on (inktex-core's `view.rs`). Time is milliseconds since the first point of the session. Pressure
   is in 0..1, or −1 when the device does not report it.
 - Strokes are always kept in full, never just the rendered image. This
   allows stroke-based models later and lets users contribute evaluation data.

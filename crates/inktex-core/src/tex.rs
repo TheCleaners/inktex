@@ -40,6 +40,25 @@ impl Modifiers {
         super_: false,
     };
 
+    /// As bits: Shift 1, Control 2, Alt 4, Super 8 (the C ABI's
+    /// `INKTEX_MOD_*`, and Frontend1's `Held` signal).
+    pub fn bits(self) -> u32 {
+        u32::from(self.shift)
+            | u32::from(self.control) << 1
+            | u32::from(self.alt) << 2
+            | u32::from(self.super_) << 3
+    }
+
+    /// From [`Modifiers::bits`].
+    pub fn from_bits(bits: u32) -> Modifiers {
+        Modifiers {
+            shift: bits & 1 != 0,
+            control: bits & 2 != 0,
+            alt: bits & 4 != 0,
+            super_: bits & 8 != 0,
+        }
+    }
+
     /// Control, Alt or Super: shortcuts TeX mode never consumes.
     fn command_key(self) -> bool {
         self.control || self.alt || self.super_

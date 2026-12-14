@@ -24,6 +24,7 @@ crates/inktex-core/     platform-independent core (Rust; sync, no I/O)
   src/erase.rs          erasing with a stroke: scribbles, eraser paths
   src/tablet.rs         pen capture: which devices, their events, the mapping
   src/formula.rs        formulas as images: the LaTeX document, what is refused
+  src/view.rs           the canvas as a view of the ink: leaning on edges, panning
 crates/inktex-config/   the settings file (config.toml): format, reading, writing
 crates/inktex-ibus/     IBus frontend (Rust, zbus; no libibus)
   src/address.rs        finding ibus-daemon's bus

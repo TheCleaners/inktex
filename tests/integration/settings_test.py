@@ -119,6 +119,19 @@ def main():
                 "erasing by scribbling off",
                 "scribble_erases = false" in saved() and "button_erases = true" in saved()
                 and "record = false" in saved())
+    # Past the side buttons: sliding at the edges, then the pan key.
+    keys.key("Tab")
+    keys.key("Tab")
+    keys.key("space")
+    inktest.wait_for(lambda: "edge_slide = false" in saved(), what="edge sliding turned off")
+    keys.key("Tab")
+    keys.key("space")
+    time.sleep(0.3)
+    keys.key("Down")
+    keys.key("Return")
+    inktest.wait_for(lambda: 'pan_key = "super"' in saved(), what="the pan key saved")
+    checks.true("the pad page turns sliding at the edges off and makes Super the pan key",
+                "edge_slide = false" in saved() and 'pan_key = "super"' in saved())
 
     # Keys: the undo shortcut's button waits for the next key pressed,
     # which becomes the shortcut; past its button for none, the clear

@@ -12,7 +12,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
-use inktex_config::{Config, Renderer};
+use inktex_config::{Config, PanKey, Renderer};
 
 const APP_ID: &str = "org.inktex.Settings";
 
@@ -485,6 +485,33 @@ fn build(app: &gtk::Application, first_page: &str) {
         &switch(config.pad.button_erases, &state, |c, on| {
             c.pad.button_erases = on
         }),
+    );
+    row(
+        pad,
+        "Slide at the edges",
+        "Resting the pen at the left or right edge of the pad (hovering, or touching and held \
+         still) slides the drawing that way, for more room: the edge glows, then it slides",
+        &switch(config.pad.edge_slide, &state, |c, on| c.pad.edge_slide = on),
+    );
+    let pan_keys = gtk::DropDown::from_strings(&["Alt", "Super", "None"]);
+    pan_keys.set_selected(
+        PanKey::ALL
+            .iter()
+            .position(|k| *k == config.pad.pan_key)
+            .unwrap_or(0) as u32,
+    );
+    {
+        let state = state.clone();
+        pan_keys.connect_selected_notify(move |d| {
+            let chosen = PanKey::ALL[(d.selected() as usize).min(PanKey::ALL.len() - 1)];
+            update(&state, |c| c.pad.pan_key = chosen);
+        });
+    }
+    row(
+        pad,
+        "Pan key",
+        "Dragging on the pad with this key held moves the drawing",
+        &pan_keys,
     );
     let tablet_list = list();
     row(

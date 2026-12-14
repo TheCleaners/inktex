@@ -337,6 +337,37 @@ def main():
     shown = count("shell", "inktex-shell: status")
     inktest.wait_for(lambda: count("shell", "inktex-shell: status") > shown, what="new state")
 
+    # Leaning: the button held still at the right edge builds up, then
+    # slides the drawing (inktex-pad decides, the extension draws the view
+    # it signals); the touch itself is no ink. Then a drag with Alt held
+    # pans the drawing back.
+    def views():
+        return session.log_lines("ink", "inktex-pad: view at ")
+
+    x, y, w, h = session.geometry("canvas")
+    keys.move(x + w - 4, y + h // 2)
+    keys.button(True)
+    inktest.wait_for(lambda: log_has("ink", "inktex-pad: sliding right"), what="the slide",
+                     timeout=10)
+    time.sleep(0.5)
+    keys.button(False)
+    inktest.wait_for(lambda: views() and log_has("ink", "inktex-pad: leaned, no ink"),
+                     what="the lean dropped")
+    slid = float(views()[-1].split()[3])
+    checks.true("held still at the right edge, the drawing slides, and nothing is drawn",
+                slid > 0 and log_has("shell", "right lean, sliding"))
+    keys.hold("Alt")
+    keys.move(x + w // 2, y + h // 2)
+    keys.button(True)
+    for i in range(1, 6):
+        keys.move(x + w // 2 + i * 20, y + h // 2)
+    keys.button(False)
+    keys.hold("Alt", False)
+    inktest.wait_for(lambda: len(views()) >= 2, what="the view after panning")
+    panned = float(views()[-1].split()[3])
+    checks.true("dragging with Alt held pans the drawing back",
+                abs(panned - (slid - 100)) < 2 and log_has("ink", "inktex-pad: panning"))
+
     # A candidate can be corrected before it goes in: the right button (as
     # a pen's side button) opens its LaTeX in a field that has the
     # keyboard; Enter inserts the correction, also what is recorded.
@@ -488,6 +519,17 @@ def main():
                     abs(dx - w / 4) <= 2 and abs(ux - 3 * w / 4) <= 2
                     and abs(dy - h / 2) <= 2 and abs(uy - h / 2) <= 2)
         session.candidates_ready(ready + 1)
+        # Hovering at the right edge leans too: the drawing slides.
+        slides = count("ink", "inktex-pad: sliding right")
+        report(200, (1, 320, 1), (3, 0, 31900), (3, 1, 10000))
+        inktest.wait_for(lambda: count("ink", "inktex-pad: sliding right") > slides,
+                         what="the hovering pen's slide", timeout=10)
+        report(1000, (1, 320, 0))
+        inktest.wait_for(lambda: count("ink", "inktex-pad: not leaning") and float(
+            session.log_lines("ink", "inktex-pad: view at ")[-1].split()[3]) > 0,
+            what="the view slid")
+        checks.true("the captured pen hovering at the right edge slides the drawing",
+                    count("ink", "inktex-pad: sliding right") > slides)
     # The pipe closed, as an unplugged tablet would: the pad says so.
     inktest.wait_for(lambda: log_lines("shell", "inktex-shell: pen notice: Tablet unplugged"),
                      what="the unplugged notice in the extension", timeout=10)

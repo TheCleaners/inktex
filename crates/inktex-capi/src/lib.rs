@@ -181,15 +181,17 @@ pub unsafe extern "C" fn inktex_shortcut_matches_key(
         .is_some_and(|s| s.matches_key(keysym, keycode, modifiers(mods)))
 }
 
-/// Shift and Control after a key event (`mods` as they were before it):
-/// `INKTEX_MOD_SHIFT` and `INKTEX_MOD_CONTROL` bits, or -1 when the key is
-/// neither Shift nor Control.
+/// The modifiers held after a key event (`mods` as they were before it):
+/// `INKTEX_MOD_*` bits, or -1 when the key is no modifier (Shift, Control,
+/// Alt or Meta, Super).
 #[unsafe(no_mangle)]
 pub extern "C" fn inktex_held_after(keysym: u32, released: bool, mods: u32) -> i32 {
     match inktex_core::padkeys::held_after(keysym, released, modifiers(mods)) {
-        Some((shift, control)) => {
-            (if shift { INKTEX_MOD_SHIFT } else { 0 }
-                | if control { INKTEX_MOD_CONTROL } else { 0 }) as i32
+        Some(m) => {
+            (if m.shift { INKTEX_MOD_SHIFT } else { 0 }
+                | if m.control { INKTEX_MOD_CONTROL } else { 0 }
+                | if m.alt { INKTEX_MOD_ALT } else { 0 }
+                | if m.super_ { INKTEX_MOD_SUPER } else { 0 }) as i32
         }
         None => -1,
     }
@@ -529,5 +531,10 @@ mod tests {
         );
         assert_eq!(inktex_held_after(0xffe1, true, INKTEX_MOD_SHIFT), 0);
         assert_eq!(inktex_held_after(0x31, false, 0), -1);
+        assert_eq!(
+            inktex_held_after(0xffe9, false, INKTEX_MOD_SHIFT),
+            (INKTEX_MOD_SHIFT | INKTEX_MOD_ALT) as i32
+        );
+        assert_eq!(inktex_held_after(0xffec, false, 0), INKTEX_MOD_SUPER as i32);
     }
 }

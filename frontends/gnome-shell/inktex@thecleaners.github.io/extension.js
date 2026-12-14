@@ -37,6 +37,7 @@
 // on-screen keyboard types. Control and Shift only copies it. While Shift
 // is held, a small icon on each candidate says so.
 
+import Cairo from 'cairo';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -87,6 +88,29 @@ const FADE_MS = 250;
 
 // inktex-core's erase::ERASER_RADIUS: how close an eraser path takes ink.
 const ERASER_RADIUS = 8;
+
+/** Modifier bits as Ink1.SetHeld takes them. */
+function heldBits(mods) {
+    return (mods & Clutter.ModifierType.SHIFT_MASK ? 1 : 0) |
+        (mods & Clutter.ModifierType.CONTROL_MASK ? 2 : 0) |
+        (mods & Clutter.ModifierType.MOD1_MASK ? 4 : 0) |
+        (mods & (Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK) ? 8 : 0);
+}
+
+/** Whether the pan key (Ink1.GetView: alt, super or none) is among `mods`. */
+function panKeyHeld(panKey, mods) {
+    if (panKey === 'alt')
+        return (mods & Clutter.ModifierType.MOD1_MASK) !== 0;
+    if (panKey === 'super')
+        return (mods & (Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK)) !== 0;
+    return false;
+}
+
+/** A call to inktex-pad that asks for no answer (they stay in order). */
+function tellInk(method, params) {
+    Gio.DBus.session.call(INK_NAME, INK_PATH, INK_IFACE, method, params, null,
+        Gio.DBusCallFlags.NO_AUTO_START, -1, null, null);
+}
 
 function polyline(cr, points) {
     if (points.length === 0)
@@ -235,6 +259,18 @@ class Pad {
         this._canvas.connect('motion-event', (_a, e) => this._motion(e));
         this._canvas.connect('button-release-event', (_a, e) => this._release(e));
         this._canvas.connect('touch-event', (_a, e) => this._touch(e));
+        this._canvas.connect('leave-event', () => this._leave());
+        // The part of the ink the canvas shows (its corner in the
+        // document) and the lean on an edge, as inktex-pad says (View);
+        // the pan key; whether a drag pans; whether the touching pen slid
+        // the view (it draws no more).
+        this._view = [0, 0];
+        this._leaning = {edge: '', glow: 0, sliding: false};
+        this._panKey = 'alt';
+        this._panning = false;
+        this._leanedStroke = false;
+        this._viewSignal = 0;
+        this._keymapSignal = 0;
         // The keys inktex-pad says to hold ([accelerator, action] pairs),
         // and the ones held: action id -> [accelerator, action].
         this._keys = [];
@@ -516,6 +552,14 @@ class Pad {
         this._keysSignal = Gio.DBus.session.signal_subscribe(INK_NAME, INK_IFACE, 'Keys',
             INK_PATH, null, Gio.DBusSignalFlags.NONE,
             (_c, _s, _p, _i, _n, params) => this._setKeys(params.deepUnpack()[0]));
+        this._viewSignal = Gio.DBus.session.signal_subscribe(INK_NAME, INK_IFACE, 'View',
+            INK_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _s, _p, _i, _n, params) => this._setView(params.deepUnpack()));
+        // The captured pen pans with the pan key too: inktex-pad is told
+        // what is held.
+        const keymap = global.stage.context.get_backend().get_default_seat().get_keymap();
+        this._keymapSignal = keymap.connect('state-changed',
+            () => tellInk('SetHeld', new GLib.Variant('(u)', [heldBits(keymap.get_modifier_state())])));
         this.actor.show();
         // Full-screen windows go straight to the display, above the shell,
         // unless composited.
@@ -526,6 +570,14 @@ class Pad {
                 [this._buttonErases] = reply.deepUnpack();
             })
             .catch(e => debug(`no eraser setting: ${e.message}`));
+        callInk('GetView', null, '(dds)')
+            .then(reply => {
+                const [x, y, panKey] = reply.deepUnpack();
+                this._view = [x, y];
+                this._panKey = panKey;
+                this._canvas.queue_repaint();
+            })
+            .catch(e => debug(`no view: ${e.message}`));
         callInk('GetKeys', null, '(a(ss))')
             .then(reply => this._setKeys(reply.deepUnpack()[0]))
             .catch(e => debug(`no keys: ${e.message}`));
@@ -580,6 +632,14 @@ class Pad {
             this._penSignal = 0;
             Gio.DBus.session.signal_unsubscribe(this._penNoticeSignal);
             this._penNoticeSignal = 0;
+            Gio.DBus.session.signal_unsubscribe(this._viewSignal);
+            this._viewSignal = 0;
+            global.stage.context.get_backend().get_default_seat().get_keymap()
+                .disconnect(this._keymapSignal);
+            this._keymapSignal = 0;
+            this._view = [0, 0];
+            this._leaning = {edge: '', glow: 0, sliding: false};
+            this._panning = false;
             this._penNotice = '';
             this._penAt = null;
             this._penStroke = null;
@@ -1029,12 +1089,42 @@ class Pad {
 
     // Drawing. Times count from the pad's first point, as in the window.
 
-    _point(event) {
+    /** Where an event is on the canvas. */
+    _canvasPoint(event) {
         const [sx, sy] = event.get_coords();
         const [, x, y] = this._canvas.transform_stage_point(sx, sy);
+        return [x, y];
+    }
+
+    /** An event's point in the document (the view's corner added). */
+    _point(event) {
+        const [x, y] = this._canvasPoint(event);
         const time = event.get_time();
         this._t0 ??= time;
-        return [x, y, time - this._t0, this._pressure(event)];
+        return [x + this._view[0], y + this._view[1], time - this._t0, this._pressure(event)];
+    }
+
+    /** Tells inktex-pad where the pointer is: it leans on edges. */
+    _tellPointer(kind, event) {
+        const [x, y] = event ? this._canvasPoint(event) : [0, 0];
+        tellInk('Pointer', new GLib.Variant('(sdd)', [kind, x, y]));
+    }
+
+    /** The view, as inktex-pad says: [x, y, edge, glow, sliding]. */
+    _setView([x, y, edge, glow, sliding]) {
+        this._view = [x, y];
+        if (sliding && this._current)
+            this._leanedStroke = true;
+        if (edge !== this._leaning.edge || sliding !== this._leaning.sliding)
+            debug(`view ${Math.round(x)} ${Math.round(y)} ${edge || 'no'} lean${sliding ? ', sliding' : ''}`);
+        this._leaning = {edge, glow, sliding};
+        this._canvas.queue_repaint();
+    }
+
+    _leave() {
+        if (!this._current && !this._panning)
+            this._tellPointer('leave', null);
+        return Clutter.EVENT_PROPAGATE;
     }
 
     /** A pen's pressure (0 to 1); a mouse or a finger reports none. */
@@ -1051,13 +1141,17 @@ class Pad {
 
     _begin(event) {
         this._current = [this._point(event)];
+        this._leanedStroke = false;
+        this._tellPointer('pressed', event);
         this._canvas.queue_repaint();
         return Clutter.EVENT_STOP;
     }
 
     _extend(event) {
         if (this._current) {
-            this._current.push(this._point(event));
+            this._tellPointer('pressed', event);
+            if (!this._leanedStroke)
+                this._current.push(this._point(event));
             this._canvas.queue_repaint();
         }
         return Clutter.EVENT_STOP;
@@ -1066,6 +1160,9 @@ class Pad {
     _finish() {
         const stroke = this._current;
         this._current = null;
+        // Before the stroke: inktex-pad then knows whether it only leaned.
+        if (stroke)
+            this._tellPointer('lift', null);
         const eraser = this._eraser;
         this._eraser = null;
         if (stroke && typeof eraser === 'boolean') {
@@ -1084,6 +1181,12 @@ class Pad {
         const eraser = this._erases(event);
         if (event.get_button() !== Clutter.BUTTON_PRIMARY && eraser === null)
             return Clutter.EVENT_PROPAGATE;
+        if (panKeyHeld(this._panKey, event.get_state())) {
+            this._panning = true;
+            const [x, y] = this._canvasPoint(event);
+            tellInk('Pan', new GLib.Variant('(sdd)', ['start', x, y]));
+            return Clutter.EVENT_STOP;
+        }
         this._eraser = eraser;
         return this._begin(event);
     }
@@ -1106,11 +1209,29 @@ class Pad {
     }
 
     _motion(event) {
+        if (this._panning) {
+            const [x, y] = this._canvasPoint(event);
+            tellInk('Pan', new GLib.Variant('(sdd)', ['move', x, y]));
+            return Clutter.EVENT_STOP;
+        }
+        if (!this._current) {
+            // A pen hovering leans on an edge; a mouse pointer does not.
+            const tool = event.get_device_tool();
+            const pen = tool && tool.get_tool_type() !== Clutter.InputDeviceToolType.MOUSE;
+            this._tellPointer(pen ? 'hover' : 'pointer', event);
+            return Clutter.EVENT_PROPAGATE;
+        }
         return this._extend(event);
     }
 
     _release(event) {
-        if (this._current)
+        if (this._panning) {
+            this._panning = false;
+            const [x, y] = this._canvasPoint(event);
+            tellInk('Pan', new GLib.Variant('(sdd)', ['end', x, y]));
+            return Clutter.EVENT_STOP;
+        }
+        if (this._current && !this._leanedStroke)
             this._current.push(this._point(event));
         return this._finish();
     }
@@ -1125,12 +1246,54 @@ class Pad {
         case Clutter.EventType.TOUCH_END:
             return this._finish();
         case Clutter.EventType.TOUCH_CANCEL:
+            if (this._current)
+                this._tellPointer('lift', null);
             this._current = null;
             this._canvas.queue_repaint();
             return Clutter.EVENT_STOP;
         default:
             return Clutter.EVENT_PROPAGATE;
         }
+    }
+
+    /**
+     * A faint shade at each edge the ink goes on past, and the glow of a
+     * lean on an edge: it builds up, and is strongest while the view
+     * slides.
+     */
+    _drawEdges(cr, width, height) {
+        const [vx] = this._view;
+        let x0 = Infinity, x1 = -Infinity;
+        for (const points of this._strokes) {
+            for (const [x] of points) {
+                x0 = Math.min(x0, x);
+                x1 = Math.max(x1, x);
+            }
+        }
+        const shade = (from, to) => {
+            const g = new Cairo.LinearGradient(from, 0, to, 0);
+            g.addColorStopRGBA(0, 0, 0, 0, 0.12);
+            g.addColorStopRGBA(1, 0, 0, 0, 0);
+            cr.setSource(g);
+            cr.rectangle(Math.min(from, to), 0, Math.abs(to - from), height);
+            cr.fill();
+        };
+        if (x0 < vx)
+            shade(0, 16);
+        if (x1 > vx + width)
+            shade(width, width - 16);
+        const {edge, glow, sliding} = this._leaning;
+        if (!edge)
+            return;
+        const band = 1.5 * Math.max(width * 0.06, 24);
+        const alpha = sliding ? 0.4 : 0.08 + 0.22 * glow;
+        const [from, to] = edge === 'left' ? [0, band] : [width, width - band];
+        const g = new Cairo.LinearGradient(from, 0, to, 0);
+        g.addColorStopRGBA(0, 0.2, 0.45, 0.95, alpha);
+        g.addColorStopRGBA(1, 0.2, 0.45, 0.95, 0);
+        cr.setSource(g);
+        cr.rectangle(Math.min(from, to), 0, band, height);
+        cr.fill();
     }
 
     _draw(area) {
@@ -1145,6 +1308,9 @@ class Pad {
             cr.rectangle(0, 0, width, height);
             cr.fill();
         }
+        this._drawEdges(cr, width, height);
+        cr.save();
+        cr.translate(-this._view[0], -this._view[1]);
         cr.setSourceRGB(0, 0, 0);
         cr.setLineWidth(3);
         cr.setLineCap(1); // round
@@ -1159,6 +1325,7 @@ class Pad {
             }
             polyline(cr, this._current);
         }
+        cr.restore();
         if (this._penStroke) {
             if (this._penErasing) {
                 cr.setSourceRGBA(0.85, 0.25, 0.25, 0.35);

@@ -63,6 +63,8 @@ public:
     FCITX_OBJECT_VTABLE_SIGNAL(shortcutPressed, "ShortcutPressed", "s");
     /// Shift or Control pressed or released, while the pad has claims.
     FCITX_OBJECT_VTABLE_SIGNAL(modifiersChanged, "Modifiers", "bb");
+    // All modifiers held, as INKTEX_MOD_* bits.
+    FCITX_OBJECT_VTABLE_SIGNAL(heldChanged, "Held", "u");
 };
 
 class Engine final : public fcitx::InputMethodEngineV2 {
