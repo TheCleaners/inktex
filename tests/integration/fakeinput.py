@@ -5,9 +5,11 @@ Prints "ready" once connected, then reads commands from stdin, one per
 line, and answers each with "ok":
     move X Y        pointer to an absolute position in logical pixels
     down / up       left button
+    right-down / right-up    right button
     touch-down X Y / touch-move X Y / touch-up    one finger
     key NAME        press and release Escape, BackSpace, Tab, Return, space,
                     Up or Down
+    ctrl NAME       the same with Control held
     type TEXT       type the rest of the line
     quit
 
@@ -25,6 +27,7 @@ import uskeys  # noqa: E402
 
 PROTOCOL_DIRS = ["/usr/share/plasma-wayland-protocols"]
 BTN_LEFT = 0x110
+BTN_RIGHT = 0x111
 
 
 def keysym(ch):
@@ -94,6 +97,8 @@ def main():
             fake.pointer_motion_absolute(float(args[0]), float(args[1]))
         elif cmd in ("down", "up"):
             fake.button(BTN_LEFT, 1 if cmd == "down" else 0)
+        elif cmd in ("right-down", "right-up"):
+            fake.button(BTN_RIGHT, 1 if cmd == "right-down" else 0)
         elif cmd == "touch-down":
             fake.touch_down(0, float(args[0]), float(args[1]))
             fake.touch_frame()
@@ -107,7 +112,7 @@ def main():
             press(uskeys.NAMED_KEYS[rest])
         elif cmd == "ctrl":
             fake.keyboard_key(uskeys.KEY_LEFTCTRL, 1)
-            press(uskeys.KEYCODES[rest])
+            press(uskeys.KEYCODES.get(rest) or uskeys.NAMED_KEYS[rest])
             fake.keyboard_key(uskeys.KEY_LEFTCTRL, 0)
         elif cmd == "type":
             for ch in rest:
@@ -116,6 +121,8 @@ def main():
                 time.sleep(uskeys.KEY_INTERVAL)
         elif cmd == "quit":
             break
+        else:
+            sys.exit(f"fakeinput: unknown command {cmd!r}")
         display.roundtrip()
         print("ok", flush=True)
     display.disconnect()

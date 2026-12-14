@@ -597,36 +597,42 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     # a pen's side button) opens its LaTeX in a field that has the
     # keyboard; Enter inserts the correction, which is also what is
     # recorded, with the candidate kept as what was recognized.
-    config = os.path.join(os.environ["XDG_CONFIG_HOME"], "inktex", "config.toml")
-    os.makedirs(os.path.dirname(config), exist_ok=True)
-    with open(config, "w") as f:
-        f.write("[pad]\nrecord = true\n")
-    pad.forget()
-    stroke_across()
-    pad.until(lambda line: line.startswith("inktex-pad: status Ready"), "candidates", timeout=30)
-    bx, by, bw, bh = geometry("candidate0")
-    probe.settle()
-    before = last_text()
-    keys.send(f"move {bx + bw // 2} {by + bh // 2}")
-    keys.send("right-down")
-    keys.send("right-up")
-    pad.until(lambda line: line.startswith("inktex-pad: correcting 0 "), "the correction field")
-    time.sleep(0.3)  # the keyboard reaching the field
-    keys.send("ctrl a")
-    keys.type("3+22i")
-    keys.key("Return")
-    probe.until(text_is(before + "3+22i"), "the correction inserted")
-    checks.eq("a corrected candidate goes in as corrected", last_text(), before + "3+22i")
-    recorded = os.path.join(os.environ["XDG_DATA_HOME"], "inktex", "recorded")
-    files = inktest.wait_for(lambda: os.path.isdir(recorded) and os.listdir(recorded),
-                             what="the recording")
-    with open(os.path.join(recorded, files[0])) as f:
-        saved = json.load(f)
-    checks.true("the correction is recorded as the label, the candidate as recognized",
-                saved["label"] == "3+22i" and saved["recognized"].startswith("\\stub{"))
-    keys.type("w")
-    probe.until(text_is(before + "3+22iw"), "typing after the correction")
-    checks.eq("the application has the keyboard again", last_text(), before + "3+22iw")
+    # Only on sway: the field takes the keyboard by a change to the layer
+    # surface, which headless KWin never sees (no frame callbacks, so GTK
+    # does not commit it); the keys go on to the application.
+    if compositor == "sway":
+        config = os.path.join(os.environ["XDG_CONFIG_HOME"], "inktex", "config.toml")
+        os.makedirs(os.path.dirname(config), exist_ok=True)
+        with open(config, "w") as f:
+            f.write("[pad]\nrecord = true\n")
+        pad.forget()
+        stroke_across()
+        pad.until(lambda line: line.startswith("inktex-pad: status Ready"), "candidates",
+                  timeout=30)
+        bx, by, bw, bh = geometry("candidate0")
+        probe.settle()
+        before = last_text()
+        keys.send(f"move {bx + bw // 2} {by + bh // 2}")
+        keys.send("right-down")
+        keys.send("right-up")
+        pad.until(lambda line: line.startswith("inktex-pad: correcting 0 "),
+                  "the correction field")
+        time.sleep(0.3)  # the keyboard reaching the field
+        keys.send("ctrl a")
+        keys.type("3+22i")
+        keys.key("Return")
+        probe.until(text_is(before + "3+22i"), "the correction inserted")
+        checks.eq("a corrected candidate goes in as corrected", last_text(), before + "3+22i")
+        recorded = os.path.join(os.environ["XDG_DATA_HOME"], "inktex", "recorded")
+        files = inktest.wait_for(lambda: os.path.isdir(recorded) and os.listdir(recorded),
+                                 what="the recording")
+        with open(os.path.join(recorded, files[0])) as f:
+            saved = json.load(f)
+        checks.true("the correction is recorded as the label, the candidate as recognized",
+                    saved["label"] == "3+22i" and saved["recognized"].startswith("\\stub{"))
+        keys.type("w")
+        probe.until(text_is(before + "3+22iw"), "typing after the correction")
+        checks.eq("the application has the keyboard again", last_text(), before + "3+22iw")
 
     if keys.has_touch:
         # A finger draws too.
@@ -690,6 +696,7 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     # its place) and maps the whole tablet onto the canvas; the mouse
     # still clicks.
     config = os.path.join(os.environ["XDG_CONFIG_HOME"], "inktex", "config.toml")
+    os.makedirs(os.path.dirname(config), exist_ok=True)
     with open(config, "w") as f:
         f.write("[pad]\npen_capture = true\n")
     pipe = os.path.join(os.environ["XDG_RUNTIME_DIR"], "test-pen")

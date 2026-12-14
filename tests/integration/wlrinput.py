@@ -6,8 +6,10 @@ Prints "ready" once both are on the seat, then reads commands from stdin,
 one per line, and answers each with "ok":
     move X Y        pointer to an absolute position in output pixels
     down / up       left button
+    right-down / right-up    right button
     key NAME        press and release Escape, BackSpace, Tab, Return, space,
                     Up or Down
+    ctrl NAME       the same with Control held
     type TEXT       type the rest of the line (US layout characters only)
     quit
 
@@ -150,6 +152,8 @@ def main():
                 press(*stroke)
         elif cmd == "quit":
             break
+        else:
+            sys.exit(f"wlrinput: unknown command {cmd!r}")
         display.roundtrip()
         print("ok", flush=True)
     pointer.destroy()

@@ -131,6 +131,10 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   at small buttons is hard, and a tablet's buttons can be mapped to these
   keys by the desktop, so they also give the tablet's buttons something
   to do without InkTeX reading the tablet.
+- **Stroke points:** GTK delivers pointer motion once a frame, merging
+  the events in between; the pad takes the merged positions from each
+  event's history, so a stroke keeps every point the compositor sent,
+  however fast the pen and however late the frames.
 - **Erasing:** a scribble over ink erases what it covers, and an eraser
   path (a pen's eraser end, a side button held, a mouse's right or middle
   button) erases every stroke it passes near; both are settings, except

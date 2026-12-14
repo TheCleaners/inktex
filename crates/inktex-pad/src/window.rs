@@ -242,8 +242,9 @@ pub fn build(app: &gtk::Application) {
         drag.connect_drag_update(move |g, dx, dy| {
             let mut p = pad.borrow_mut();
             let (x, y) = (p.start.0 + dx, p.start.1 + dy);
-            let pt = point(g, p.t0.unwrap_or(0), x, y);
-            p.current.push(pt);
+            let t0 = p.t0.unwrap_or(0);
+            p.current.extend(merged_points(g, t0, x, y));
+            p.current.push(point(g, t0, x, y));
             p.canvas.queue_draw();
         });
     }
@@ -719,6 +720,40 @@ fn point(g: &gtk::GestureDrag, t0: u32, x: f64, y: f64) -> Point {
         p.pressure = pressure;
     }
     p
+}
+
+/// The points GTK merged into the gesture's current motion event (`x`, `y`
+/// is where that event is, in the canvas): GTK delivers motion once a
+/// frame, so a fast pen, or a compositor sending no frame callbacks, would
+/// otherwise lose the turns of a scribble.
+fn merged_points(g: &gtk::GestureDrag, t0: u32, x: f64, y: f64) -> Vec<Point> {
+    let Some(event) = g.current_event() else {
+        return Vec::new();
+    };
+    // The history is in the surface's coordinates.
+    let Some((ex, ey)) = event.position() else {
+        return Vec::new();
+    };
+    let (ox, oy) = (x - ex, y - ey);
+    let axis = |h: &gdk::TimeCoord, a: gdk::AxisUse| {
+        use glib::translate::IntoGlib;
+        h.axes()[a.into_glib() as usize]
+    };
+    event
+        .history()
+        .iter()
+        .filter(|h| h.flags().contains(gdk::AxisFlags::X | gdk::AxisFlags::Y))
+        .map(|h| {
+            let (hx, hy) = (axis(h, gdk::AxisUse::X), axis(h, gdk::AxisUse::Y));
+            let mut p = Point::new(hx + ox, hy + oy, f64::from(h.time().wrapping_sub(t0)));
+            if h.flags().contains(gdk::AxisFlags::PRESSURE) {
+                p.pressure = axis(h, gdk::AxisUse::Pressure);
+            }
+            p
+        })
+        // The history may end with the event itself.
+        .filter(|p| p.x != x || p.y != y)
+        .collect()
 }
 
 fn draw(pad: &Pad, cr: &gtk::cairo::Context, w: i32, h: i32) {
