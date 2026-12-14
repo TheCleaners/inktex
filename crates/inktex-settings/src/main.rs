@@ -331,7 +331,14 @@ fn build(app: &gtk::Application) {
         &pad,
         "Undo shortcut",
         "Undoes the last stroke while the pad has ink; otherwise the application gets the key",
-        &shortcut_control(&config.pad.undo_shortcut, &state),
+        &shortcut_control(&UNDO_SHORTCUT, &state),
+    );
+    row(
+        &pad,
+        "Clear shortcut",
+        "Clears the pad while it has ink (undo brings the ink back); otherwise the application \
+         gets the key. For a tablet button, pick a key no application uses",
+        &shortcut_control(&CLEAR_SHORTCUT, &state),
     );
     row(
         &pad,
@@ -446,14 +453,36 @@ fn shortcut_label(text: &str) -> String {
 
 /// A button showing the shortcut: pressed, the next key pressed becomes
 /// the shortcut (Escape keeps the old one). Beside it, one to have none.
-fn shortcut_control(current: &str, state: &Shared) -> gtk::Box {
+/// Which shortcut a control edits: its name (for the log and the "none"
+/// button) and where it is in the settings.
+struct ShortcutSetting {
+    name: &'static str,
+    get: fn(&Config) -> &String,
+    set: fn(&mut Config, String),
+}
+
+const UNDO_SHORTCUT: ShortcutSetting = ShortcutSetting {
+    name: "undo",
+    get: |c| &c.pad.undo_shortcut,
+    set: |c, s| c.pad.undo_shortcut = s,
+};
+
+const CLEAR_SHORTCUT: ShortcutSetting = ShortcutSetting {
+    name: "clear",
+    get: |c| &c.pad.clear_shortcut,
+    set: |c, s| c.pad.clear_shortcut = s,
+};
+
+fn shortcut_control(setting: &'static ShortcutSetting, state: &Shared) -> gtk::Box {
+    let current = (setting.get)(&state.borrow().config).clone();
     let button = gtk::ToggleButton::builder()
-        .label(shortcut_label(current))
+        .label(shortcut_label(&current))
         .tooltip_text("Press, then press the new shortcut")
+        .name(format!("{}-shortcut", setting.name))
         .build();
     let clear = gtk::Button::builder()
         .icon_name("edit-clear-symbolic")
-        .tooltip_text("No undo shortcut")
+        .tooltip_text(format!("No {} shortcut", setting.name))
         .build();
     let keys = gtk::EventControllerKey::new();
     {
@@ -467,8 +496,8 @@ fn shortcut_control(current: &str, state: &Shared) -> gtk::Box {
                 return glib::Propagation::Stop;
             }
             if let Some(text) = shortcut_for(key, mods) {
-                debug(format_args!("undo shortcut {text}"));
-                update(&state, |c| c.pad.undo_shortcut = text);
+                debug(format_args!("{} shortcut {text}", setting.name));
+                update(&state, |c| (setting.set)(c, text));
                 button.set_active(false);
             }
             // Modifiers alone, or a key that cannot be a shortcut: wait.
@@ -482,14 +511,14 @@ fn shortcut_control(current: &str, state: &Shared) -> gtk::Box {
             b.set_label(&if b.is_active() {
                 "Press a shortcut…".to_owned()
             } else {
-                shortcut_label(&state.borrow().config.pad.undo_shortcut)
+                shortcut_label((setting.get)(&state.borrow().config))
             });
         });
     }
     {
         let (button, state) = (button.clone(), state.clone());
         clear.connect_clicked(move |_| {
-            update(&state, |c| c.pad.undo_shortcut.clear());
+            update(&state, |c| (setting.set)(c, String::new()));
             button.set_active(false);
             button.set_label(&shortcut_label(""));
         });

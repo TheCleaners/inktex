@@ -451,6 +451,7 @@ async fn dispatch(conn: &Connection, ink: &SharedInk, msg: Message) -> Flow {
         "GetButtonErases" => reply(conn, &header, &crate::settings().pad.button_erases).await,
         "GetUndoKey" => reply(conn, &header, &ink::undo_key(ink).unwrap_or_default()).await,
         "GetKeys" => reply(conn, &header, &shell_keys(ink)).await,
+        "GetTooltips" => reply(conn, &header, &ink::tooltips()).await,
         "GetPinned" => reply(conn, &header, &crate::placement::pinned()).await,
         "GetPenNotice" => reply(conn, &header, &PEN_NOTICE.with(|n| n.get())).await,
         "SetCanvas" => match body.deserialize::<(i32, i32)>() {

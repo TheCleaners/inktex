@@ -107,7 +107,13 @@ framework at all. It is not planned, because fcitx5 already covers wlroots.
   that emptied the pad it brings the ink back. Otherwise, with an empty
   pad (the last stroke undone, or cleared by an insert), the application
   gets the key, so its own undo still works (`wants_undo_key` in the
-  core). On GNOME the
+  core). A clear shortcut (`<Control>Delete` by default) works the same
+  way while the pad has ink, and is undone as one step. Because the
+  application gets these keys whenever the pad does not hold them, a
+  tablet button mapped to one should use a key no application uses. The
+  toolbar's tooltips name each button's key (`padkeys::tooltips`, so
+  both pads say the same); St has no tooltips, so the extension shows a
+  label when the pointer rests on a button. On GNOME the
   extension grabs the key from the display while the pad has ink
   (`grab_accelerator`, as GNOME Shell's `GrabAccelerator` does); on
   wlroots and Plasma the window pad claims it from the input method

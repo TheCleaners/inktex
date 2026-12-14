@@ -66,7 +66,7 @@ from a text field, draw, and click a candidate: it is inserted and the
 pad closes. Its pin button keeps it open for several formulas, and
 `inktex-pad --once` opens it for one whatever the pin. Bind it to a
 shortcut to open it from anywhere. While the pad has ink, Ctrl+Z (a
-setting) undoes the last stroke; while it shows candidates, 1 to 9 insert
+setting) undoes the last stroke and Ctrl+Delete (a setting) clears it; while it shows candidates, 1 to 9 insert
 one (each is numbered) and Enter the first, and Escape closes it unless
 pinned. Scribble over ink, or draw with the pen's
 side button or eraser end, to erase it. Right-click a candidate (or use

@@ -42,6 +42,8 @@ struct Pad {
     /// The candidate being corrected: its index and its LaTeX.
     editing: Option<(usize, String)>,
     correct: gtk::Button,
+    /// The toolbar, its buttons named as `padkeys::Button` names them.
+    tools: gtk::Box,
     status: gtk::Label,
     layer_shell: bool,
     /// Where the layer surface is, once mapped.
@@ -126,7 +128,9 @@ pub fn build(app: &gtk::Application) {
     correct.set_widget_name("correct");
     correct.set_sensitive(false);
     let undo = tool_button("edit-undo-symbolic", "Undo");
+    undo.set_widget_name("undo");
     let clear = tool_button("edit-clear-all-symbolic", "Clear");
+    clear.set_widget_name("clear");
     let pin = gtk::ToggleButton::builder()
         .icon_name("view-pin-symbolic")
         .tooltip_text("Keep the pad open after inserting")
@@ -144,6 +148,7 @@ pub fn build(app: &gtk::Application) {
         .active(crate::placement::large())
         .build();
     let close = tool_button("window-close-symbolic", "Close");
+    close.set_widget_name("close");
     let tools = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     tools.append(&status);
     tools.append(&correct);
@@ -194,6 +199,7 @@ pub fn build(app: &gtk::Application) {
         editor: editor.clone(),
         editing: None,
         correct: correct.clone(),
+        tools: tools.clone(),
         status,
         layer_shell,
         placement: None,
@@ -378,6 +384,24 @@ fn keys(pad: &Shared) -> Vec<(String, inktex_core::padkeys::Action)> {
 fn sync_keys(pad: &Shared) {
     let (keys, claims) = (keys(pad), pad.borrow().claims.clone());
     claims.sync(keys);
+    let tools = pad.borrow().tools.clone();
+    set_tooltips(&tools);
+}
+
+/// Each toolbar button's tooltip, from the core (it names the button's
+/// key, as the settings have it).
+fn set_tooltips(tools: &gtk::Box) {
+    let tips = ink::tooltips();
+    let mut child = tools.first_child();
+    while let Some(widget) = child {
+        if let Some((name, tip)) = tips.iter().find(|(n, _)| *n == widget.widget_name())
+            && widget.tooltip_text().as_deref() != Some(tip.as_str())
+        {
+            debug!("tooltip {name}: {tip}");
+            widget.set_tooltip_text(Some(tip));
+        }
+        child = widget.next_sibling();
+    }
 }
 
 /// A held key was pressed in the application.
@@ -387,6 +411,10 @@ fn key_pressed(pad: &Shared, action: inktex_core::padkeys::Action) {
         Action::Undo => {
             let ink = pad.borrow().ink.clone();
             ink::undo(&ink);
+        }
+        Action::Clear => {
+            let ink = pad.borrow().ink.clone();
+            ink::clear(&ink);
         }
         Action::Choose(index) => choose(pad, index, None),
         Action::Close => {

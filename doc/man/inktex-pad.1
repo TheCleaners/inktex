@@ -52,11 +52,27 @@ the other holds the pen.
 It keeps working after an erasure that emptied the pad, to bring the ink
 back; otherwise, with an empty pad, the key goes to the application as
 usual.
+The clear shortcut
+.RB ( Ctrl+Delete
+by default) clears the pad while it has ink, as the Clear button does;
+undo brings the ink back.
+.PP
+A tablet's buttons can be mapped to these shortcuts in the desktop's
+tablet settings, to undo or clear from the tablet.
+Since the application gets the key while the pad has no ink, or is
+closed, choose shortcuts no application uses for buttons (an unused
+function key, or Control, Alt and Shift with a letter): a stray press
+then does nothing, where
+.B Ctrl+Z
+would undo in the application.
+.PP
+Each button of the pad shows what it does when the pointer rests on it,
+with its key.
 On GNOME the InkTeX Shell extension holds the key; elsewhere the pad
 claims it from the input method (fcitx5 or IBus), which keeps it from
 the application while the pad has ink, whatever input method is active
 with fcitx5.
-The keys that pick candidates and close the pad (below) are held the
+These keys, and the ones that pick candidates and close the pad (below), are held the
 same way, and only while they do something; correcting a candidate
 releases them all.
 .SS Inserting

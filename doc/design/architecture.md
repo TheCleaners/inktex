@@ -205,8 +205,9 @@ org.inktex.Frontend1            (bus name org.inktex.Frontend, object
       whichever input method is active, and signals them. Replaces what
       the caller claimed before; none releases them; they are released
       too when the caller leaves the bus. The window pad claims the keys
-      inktex-core's padkeys gives: its undo shortcut while it has ink, the
-      keys that pick candidates, Escape.
+      inktex-core's padkeys gives: its undo shortcut while it has ink (or
+      after an erasure emptied it), its clear shortcut while it has ink,
+      the keys that pick candidates, Escape.
       errors: org.inktex.Frontend1.Error.InvalidShortcut
   signal ShortcutPressed(s shortcut)
       a claimed shortcut was pressed (as the caller wrote it)
@@ -246,9 +247,10 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
   signal Keys(a(ss) keys)
       the keys the extension holds now, each an accelerator with its
       action (inktex-core's padkeys): `undo` (the undo shortcut, while the
-      pad has ink or after an erasure that emptied it), `choose N` (1 to 9
+      pad has ink or after an erasure that emptied it), `clear` (the clear
+      shortcut, while the pad has ink), `choose N` (1 to 9
       and Return, while candidates are shown), `close` (Escape, while the
-      pad is not pinned). Pressed, the extension calls Undo, inserts
+      pad is not pinned). Pressed, the extension calls Undo or Clear, inserts
       candidate N as a click does, or closes the pad; it holds none while
       a candidate is being corrected. Sent with each Changed, and when the
       pin changes
@@ -262,6 +264,11 @@ org.inktex.Ink1                 (bus name org.inktex.Ink, object
   SetLarge(b large)             the large pad, remembered in pad.json; Place
                                 then gives the large placement, or the one
                                 the user left
+  GetTooltips() -> (a(ss) tooltips)
+      each toolbar button's tooltip, by name (correct, undo, clear, pin,
+      large, close), naming its key as the settings have it
+      (inktex-core's padkeys::tooltips); the extension shows them when the
+      pointer rests on a button
   GetPenNotice() -> (s notice)
   signal PenNotice(s notice)
       why the pen is not captured, while pen capture is on (inktex-core's

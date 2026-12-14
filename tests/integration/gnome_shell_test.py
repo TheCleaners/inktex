@@ -293,6 +293,28 @@ def main():
                 last_text() != before
                 and count("ink", "inktex-pad: undo") == undos + 1)
 
+    # Ctrl+Delete (the default clear shortcut) clears the pad while it has
+    # ink; the clear button's tooltip names it.
+    session.draw_stroke()
+    inktest.wait_for(lambda: log_has("shell", "key <Control>Delete held: clear"),
+                     what="the clear shortcut held")
+    probe.settle()
+    before = last_text()
+    clears = count("ink", "inktex-pad: clear")
+    keys.ctrl("Delete")
+    inktest.wait_for(lambda: count("ink", "inktex-pad: clear") > clears, what="the pad cleared")
+    inktest.wait_for(lambda: log_has("shell", "key <Control>Delete released"),
+                     what="the clear shortcut released with the pad empty")
+    probe.settle()
+    checks.true("with ink on the pad, Ctrl+Delete clears it, not the application's text",
+                log_has("shell", "clear by key <Control>Delete") and last_text() == before)
+    bx, by, bw, bh = session.geometry("clear")
+    keys.move(bx + bw // 2, by + bh // 2)
+    inktest.wait_for(lambda: log_has("shell", "tooltip clear: Clear the pad (Ctrl+Delete)"),
+                     what="the clear button's tooltip")
+    checks.true("resting on the clear button shows its tooltip, with its key",
+                log_has("shell", "tooltip clear: Clear the pad (Ctrl+Delete)"))
+
     # Scribbling over ink erases it; so does an eraser path (here the
     # right button, as a pen's side button). Undo brings the ink back.
     session.draw_stroke()

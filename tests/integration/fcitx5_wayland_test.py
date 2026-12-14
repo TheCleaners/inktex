@@ -476,8 +476,8 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     for i in range(1, 11):
         keys.send(f"move {x + w // 2 + i * w // 40} {y + h // 4 + i * h // 40}")
     keys.send("up")
-    pad.until(lambda line: line == 'inktex-pad: claimed ["<Control>z"]',
-              "the undo shortcut claimed")
+    pad.until(lambda line: line == 'inktex-pad: claimed ["<Control>z", "<Control>Delete"]',
+              "the undo and clear shortcuts claimed")
     probe.settle()
     before = last_text()
     keys.send("ctrl z")
@@ -541,6 +541,34 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     keys.send("ctrl z")
     pad.until(lambda line: line == "inktex-pad: claimed []", "the shortcut released")
 
+    # Ctrl+Delete (the default clear shortcut) clears the pad while it has
+    # ink, the application not seeing it, and undo brings the ink back.
+    pad.forget()
+    stroke_across()
+    pad.until(lambda line: line.startswith('inktex-pad: claimed ["<Control>z", "<Control>Delete"'),
+              "the clear shortcut claimed")
+    probe.settle()
+    before = last_text()
+    keys.send("ctrl Delete")
+    pad.until(lambda line: line == "inktex-pad: clear by key <Control>Delete", "the pad cleared")
+    pad.until(lambda line: line == 'inktex-pad: claimed ["<Control>z"]',
+              "the clear shortcut released, undo kept")
+    probe.settle()
+    checks.eq("with ink on the pad, Ctrl+Delete clears it, not the application's text",
+              last_text(), before)
+    pad.forget()
+    keys.send("ctrl z")
+    # The undo, and the clear shortcut claimed again (in either order).
+    undone = "inktex-pad: undo by key <Control>z"
+    back = 'inktex-pad: claimed ["<Control>z", "<Control>Delete"'
+    pad.until(lambda line: line == undone, "the clear undone")
+    pad.until(lambda line: line.startswith(back), "the clear shortcut claimed again")
+    checks.true("undo brings the cleared ink back",
+                undone in pad.lines and any(line.startswith(back) for line in pad.lines))
+    keys.send("ctrl z")
+    pad.until(lambda line: line == "inktex-pad: claimed []", "the shortcuts released")
+    pad.until(lambda line: line.startswith("inktex-pad: status Empty"), "the pad empty")
+
     # While candidates are shown, each is numbered and its digit inserts
     # it (Enter the first); pinned, the pad leaves Escape to the
     # application.
@@ -551,8 +579,8 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     pad.until(lambda line: line == 'inktex-pad: keys ["1", "2"]', "the numbered candidates")
     claimed = pad.until(lambda line: line.startswith("inktex-pad: claimed [")
                         and '"2"' in line, "the candidate keys claimed")
-    checks.eq("the pad claims the undo shortcut, 1 and 2, and Enter",
-              claimed, 'inktex-pad: claimed ["<Control>z", "1", "2", "Return"]')
+    checks.eq("the pad claims the undo and clear shortcuts, 1 and 2, and Enter",
+              claimed, 'inktex-pad: claimed ["<Control>z", "<Control>Delete", "1", "2", "Return"]')
     probe.settle()
     before = last_text()
     keys.type("2")

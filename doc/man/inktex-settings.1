@@ -54,6 +54,12 @@ Press the button, then the new shortcut; Escape keeps the old one.
 A key that types needs Control, Alt or Super with it.
 The button beside it sets no shortcut.
 .TP
+.B Clear shortcut
+While the pad has ink, this key clears it instead of reaching the
+application; set as the undo shortcut is.
+For a tablet button mapped to it, choose a key no application uses (see
+.BR inktex\-pad (1)).
+.TP
 .B Keys pick candidates
 While the pad shows candidates, 1 to 9 insert the candidate with that
 number and Enter the first, instead of reaching the application; Escape
@@ -107,6 +113,7 @@ gpu = true            # use the GPU when ONNX Runtime can
 [pad]
 record = false        # save picked formulas with their ink
 undo_shortcut = "<Control>z"  # "": none
+clear_shortcut = "<Control>Delete"  # "": none
 pick_keys = true      # 1 to 9 and Enter pick, Escape closes
 scribble_erases = true  # scribbling over ink erases it
 button_erases = true    # side buttons (right, middle) erase

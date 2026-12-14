@@ -107,13 +107,22 @@ pub fn keys(ink: &SharedInk, correcting: bool) -> Vec<(String, Action)> {
         crate::placement::pinned(),
         correcting,
     );
-    padkeys::keys(
-        &pad,
-        &padkeys::Settings {
-            undo: &settings.undo_shortcut,
-            pick_keys: settings.pick_keys,
-        },
-    )
+    padkeys::keys(&pad, &key_settings(&settings))
+}
+
+fn key_settings(settings: &inktex_config::Pad) -> padkeys::Settings<'_> {
+    padkeys::Settings {
+        undo: &settings.undo_shortcut,
+        clear: &settings.clear_shortcut,
+        pick_keys: settings.pick_keys,
+    }
+}
+
+/// The toolbar buttons' tooltips, by button name (`padkeys::tooltips`):
+/// they name the keys the settings give.
+pub fn tooltips() -> Vec<(String, String)> {
+    let settings = crate::settings().pad;
+    padkeys::tooltips(&key_settings(&settings))
 }
 
 /// The undo shortcut alone, while undoing is wanted: for a GNOME Shell
@@ -131,6 +140,7 @@ pub fn undo(ink: &SharedInk) {
 }
 
 pub fn clear(ink: &SharedInk) {
+    debug!("clear");
     ink.borrow_mut().session.clear();
     edited(ink);
 }

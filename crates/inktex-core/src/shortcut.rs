@@ -63,6 +63,37 @@ impl Shortcut {
     }
 }
 
+/// A shortcut as people read it: `<Control>z` is `Ctrl+Z`, `Return` is
+/// `Enter`. `None` when it is not a shortcut.
+pub fn label(text: &str) -> Option<String> {
+    let shortcut = Shortcut::parse(text)?;
+    let key = text.trim().rsplit('>').next().unwrap_or_default();
+    let key = match key {
+        "Return" => "Enter".to_owned(),
+        "BackSpace" => "Backspace".to_owned(),
+        "Page_Up" => "Page Up".to_owned(),
+        "Page_Down" => "Page Down".to_owned(),
+        "space" => "Space".to_owned(),
+        k if k.chars().count() == 1 => k.to_uppercase(),
+        k => k.to_owned(),
+    };
+    let m = shortcut.mods;
+    let mut out = String::new();
+    for (on, name) in [
+        (m.super_, "Super"),
+        (m.control, "Ctrl"),
+        (m.alt, "Alt"),
+        (m.shift, "Shift"),
+    ] {
+        if on {
+            out.push_str(name);
+            out.push('+');
+        }
+    }
+    out.push_str(&key);
+    Some(out)
+}
+
 fn key_named(name: &str) -> Option<u32> {
     let mut chars = name.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
@@ -94,6 +125,18 @@ fn lower(keysym: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_read_as_people_write_them() {
+        assert_eq!(label("<Control>z").as_deref(), Some("Ctrl+Z"));
+        assert_eq!(
+            label("<Shift><Control>Delete").as_deref(),
+            Some("Ctrl+Shift+Delete")
+        );
+        assert_eq!(label("Return").as_deref(), Some("Enter"));
+        assert_eq!(label("<Alt>BackSpace").as_deref(), Some("Alt+Backspace"));
+        assert_eq!(label("<Hyper>x"), None);
+    }
 
     const CTRL: Modifiers = Modifiers {
         control: true,

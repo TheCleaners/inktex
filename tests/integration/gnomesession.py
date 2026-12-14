@@ -81,10 +81,11 @@ class RemoteDesktop:
         time.sleep(uskeys.KEY_INTERVAL)
 
     def ctrl(self, ch):
-        """Ctrl and the key for `ch`."""
+        """Ctrl and the key for `ch` (a character, or a name: Delete)."""
+        code = uskeys.KEYCODES.get(ch) or uskeys.NAMED_KEYS[ch]
         self._keycode(uskeys.KEY_LEFTCTRL, True)
-        self._keycode(uskeys.KEYCODES[ch], True)
-        self._keycode(uskeys.KEYCODES[ch], False)
+        self._keycode(code, True)
+        self._keycode(code, False)
         self._keycode(uskeys.KEY_LEFTCTRL, False)
         time.sleep(uskeys.KEY_INTERVAL)
 

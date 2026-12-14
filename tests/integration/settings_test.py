@@ -111,6 +111,18 @@ def main():
     checks.true("the next key pressed becomes the undo shortcut",
                 'undo_shortcut = "<Control>y"' in saved())
 
+    # Past the button for no undo shortcut, the clear shortcut, set the
+    # same way.
+    for _ in range(2):
+        keys.key("Tab")
+    keys.key("space")
+    keys.send("ctrl d")
+    inktest.wait_for(lambda: 'clear_shortcut = "<Control>d"' in saved(),
+                     what="the clear shortcut saved")
+    checks.true("the clear shortcut is set as the undo shortcut is",
+                'clear_shortcut = "<Control>d"' in saved()
+                and 'undo_shortcut = "<Control>y"' in saved())
+
     # Then (past the button for no shortcut) the switch for the keys that
     # pick candidates, and the scribble switch.
     for _ in range(2):

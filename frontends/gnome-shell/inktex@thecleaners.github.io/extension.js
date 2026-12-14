@@ -58,6 +58,9 @@ const SHELL_IFACE_XML = `
   </interface>
 </node>`;
 
+/** How long the pointer rests on a button before its tooltip shows. */
+const TOOLTIP_DELAY_MS = 500;
+
 const STATUS_TEXT = {
     empty: 'Draw a formula',
     recognizing: 'Recognizing…',
@@ -244,8 +247,9 @@ class Pad {
         this._correct.name = 'correct';
         this._correct.reactive = false;
         tools.add_child(this._correct);
-        tools.add_child(this._tool('edit-undo-symbolic', () => callInk('Undo').catch(e => this._failed(e))));
-        tools.add_child(this._tool('edit-clear-all-symbolic', () => callInk('Clear').catch(e => this._failed(e))));
+        tools.add_child(this._tool('edit-undo-symbolic', () => callInk('Undo').catch(e => this._failed(e)), 'undo'));
+        this._clear = this._tool('edit-clear-all-symbolic', () => callInk('Clear').catch(e => this._failed(e)), 'clear');
+        tools.add_child(this._clear);
         this._pin = new St.Button({
             name: 'pin',
             style_class: 'button inktex-pin',
@@ -267,8 +271,17 @@ class Pad {
         });
         this._large.connect('clicked', () => this._setLarge(this._large.checked));
         tools.add_child(this._large);
-        tools.add_child(this._tool('window-close-symbolic', () => this.hide()));
+        tools.add_child(this._tool('window-close-symbolic', () => this.hide(), 'close'));
         tools.add_child(this._resize);
+        // Tooltips: what each button does, and its key (from inktex-pad).
+        this._tips = new Map();
+        this._tip = new St.Label({style_class: 'inktex-tooltip', visible: false});
+        Main.uiGroup.add_child(this._tip);
+        this._tipId = 0;
+        for (const button of [this._correct, this._pin, this._large, ...tools.get_children()]) {
+            if (button instanceof St.Button && button.name)
+                this._addTooltip(button);
+        }
 
         this.actor.add_child(this._grip);
         this.actor.add_child(this._canvas);
@@ -279,8 +292,9 @@ class Pad {
         Main.layoutManager.addTopChrome(this.actor);
     }
 
-    _tool(icon, action) {
+    _tool(icon, action, name = '') {
         const button = new St.Button({
+            name,
             style_class: 'button',
             can_focus: false,
             child: new St.Icon({icon_name: icon, icon_size: 16}),
@@ -289,8 +303,55 @@ class Pad {
         return button;
     }
 
+    /** Shows the button's tooltip once the pointer rests on it. */
+    _addTooltip(button) {
+        if (button._inktexTip)
+            return;
+        button._inktexTip = true;
+        button.track_hover = true;
+        button.connect('notify::hover', () => {
+            this._hideTooltip();
+            if (button.hover) {
+                this._tipId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TOOLTIP_DELAY_MS, () => {
+                    this._tipId = 0;
+                    this._showTooltip(button);
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
+        });
+        button.connect('clicked', () => this._hideTooltip());
+    }
+
+    _showTooltip(button) {
+        const text = this._tips.get(button.name);
+        if (!text || !this.actor.visible)
+            return;
+        this._tip.text = text;
+        this._tip.show();
+        const [x, y] = button.get_transformed_position();
+        const [w, h] = button.get_transformed_size();
+        const [, tipH] = this._tip.get_preferred_height(-1);
+        const [, tipW] = this._tip.get_preferred_width(-1);
+        // Under the button, or above it at the bottom of the screen; never
+        // past the screen's sides.
+        const below = y + h + 6;
+        const top = below + tipH <= global.stage.height ? below : y - tipH - 6;
+        const left = Math.max(0, Math.min(x + w / 2 - tipW / 2, global.stage.width - tipW));
+        this._tip.set_position(Math.round(left), Math.round(top));
+        debug(`tooltip ${button.name}: ${text}`);
+    }
+
+    _hideTooltip() {
+        if (this._tipId) {
+            GLib.source_remove(this._tipId);
+            this._tipId = 0;
+        }
+        this._tip?.hide();
+    }
+
     destroy() {
         this.hide();
+        this._tip.destroy();
         global.display.disconnect(this._acceleratorId);
         this.actor.destroy();
     }
@@ -331,6 +392,8 @@ class Pad {
         const choose = /^choose (\d+)$/.exec(action);
         if (action === 'undo')
             callInk('Undo').catch(e => this._failed(e));
+        else if (action === 'clear')
+            callInk('Clear').catch(e => this._failed(e));
         else if (action === 'close')
             this.hide();
         else if (choose)
@@ -377,6 +440,11 @@ class Pad {
         callInk('GetKeys', null, '(a(ss))')
             .then(reply => this._setKeys(reply.deepUnpack()[0]))
             .catch(e => debug(`no keys: ${e.message}`));
+        callInk('GetTooltips', null, '(a(ss))')
+            .then(reply => {
+                this._tips = new Map(reply.deepUnpack()[0]);
+            })
+            .catch(e => debug(`no tooltips: ${e.message}`));
         callInk('GetPenNotice', null, '(s)')
             .then(reply => this._setPenNotice(reply.deepUnpack()[0]))
             .catch(e => debug(`no pen notice: ${e.message}`));
@@ -399,6 +467,7 @@ class Pad {
     hide() {
         if (!this.actor.visible)
             return;
+        this._hideTooltip();
         this._endDrag();
         this._finishCorrecting(false);
         this._fade = null;
@@ -573,7 +642,7 @@ class Pad {
         if (!this.actor.visible)
             return GLib.SOURCE_REMOVE;
         const actors = [['canvas', this._canvas], ['grip', this._grip], ['pin', this._pin],
-            ['large', this._large],
+            ['large', this._large], ['clear', this._clear],
             ['resize', this._resize], ...this._candidates.get_children().map(b => [b.name, b])];
         for (const [name, actor] of actors) {
             const [x, y] = actor.get_transformed_position();

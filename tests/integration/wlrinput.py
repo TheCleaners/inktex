@@ -139,7 +139,7 @@ def main():
         elif cmd == "ctrl":
             keyboard.key(t, uskeys.KEY_LEFTCTRL, 1)
             keyboard.modifiers(CONTROL_MASK, 0, 0, 0)
-            press(uskeys.KEYCODES[rest])
+            press(uskeys.KEYCODES.get(rest) or uskeys.NAMED_KEYS[rest])
             keyboard.key(t, uskeys.KEY_LEFTCTRL, 0)
             keyboard.modifiers(0, 0, 0, 0)
         elif cmd == "type":
