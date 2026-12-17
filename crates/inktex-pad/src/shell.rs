@@ -386,10 +386,11 @@ fn capture_pen(conn: &Connection, ink: &SharedInk) -> Option<crate::pen::Capture
         };
         let view = VIEW.with(|v| v.borrow().view);
         let signal = match event {
-            PenEvent::Hover { x, y } if mapping.on_canvas(x, y) => {
+            PenEvent::Hover { x, y, eraser } if mapping.on_canvas(x, y) => {
                 let at = mapping.canvas_point(x, y);
                 lean(&conn, &ink, Some(at), Contact::Hover);
-                Some(("hover", at, false))
+                // Whether touching now would erase: the extension shows it.
+                Some(("hover", at, looks_erasing(eraser)))
             }
             PenEvent::Hover { .. } | PenEvent::Leave => {
                 lean(&conn, &ink, None, Contact::Hover);

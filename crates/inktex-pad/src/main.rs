@@ -22,8 +22,23 @@ macro_rules! debug {
 
 /// The user's settings, read each time (the file is small and read
 /// rarely); problems with it are reported on stderr, and defaults used.
+/// The user's settings, read again only when the file changed: the pad
+/// asks on every pen event, so a check costs one stat, not a parse.
 pub fn settings() -> inktex_config::Config {
-    inktex_config::read("inktex-pad")
+    thread_local! {
+        static SETTINGS: std::cell::RefCell<(inktex_config::Watch, inktex_config::Config)> =
+            std::cell::RefCell::new((
+                inktex_config::Watch::new("inktex-pad"),
+                inktex_config::Config::default(),
+            ));
+    }
+    SETTINGS.with(|s| {
+        let (watch, config) = &mut *s.borrow_mut();
+        if let Some(changed) = watch.changed() {
+            *config = changed;
+        }
+        config.clone()
+    })
 }
 
 mod claims;

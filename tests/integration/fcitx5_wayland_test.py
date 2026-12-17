@@ -432,6 +432,16 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     shown = re.findall(r"\\\\stub\{(\w+)\}", more)
     checks.eq("the answer stays first, the alternative after it",
               [shown[0].isdigit(), shown[1:]], [True, ["alternative"]])
+    # A very wide candidate (the stub's third) is cut short: the pad stays
+    # as wide as its canvas.
+    pad.until(lambda line: line.startswith("inktex-pad: geometry candidate2 "),
+              "the wide candidate laid out")
+    time.sleep(0.3)
+    pad.settle()
+    cx, _, cw, _ = geometry("canvas")
+    wx, _, ww, _ = geometry("candidate2")
+    checks.true(f"a wide candidate keeps within the canvas's width: {wx}+{ww} in {cx}+{cw}",
+                wx + ww <= cx + cw + 2 and cw == w)
     # Leaning: the button held still at the right edge builds up, then
     # slides the drawing left, for more room; the touch itself is no ink.
     def views():
@@ -610,14 +620,15 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     stroke_across()
     pad.until(lambda line: line.startswith("inktex-pad: status Ready")
               and "alternative" in line, "the alternatives", timeout=30)
-    pad.until(lambda line: line == 'inktex-pad: keys ["1", "2"]', "the numbered candidates")
+    pad.until(lambda line: line == 'inktex-pad: keys ["1", "2", "3"]', "the numbered candidates")
     claimed = pad.until(lambda line: line.startswith("inktex-pad: claimed [")
-                        and '"2"' in line, "the candidate keys claimed")
-    checks.eq("the pad claims the undo and clear shortcuts, 1 and 2, and Enter, alone and with "
+                        and '"3"' in line, "the candidate keys claimed")
+    checks.eq("the pad claims the undo and clear shortcuts, 1 to 3, and Enter, alone and with "
               "Shift (as an image) or Control and Shift (copied)",
-              claimed, 'inktex-pad: claimed ["<Control>z", "<Control>Delete", "1", "2", "Return", '
-              '"<Shift>1", "<Shift>2", "<Shift>Return", "<Control><Shift>1", '
-              '"<Control><Shift>2", "<Control><Shift>Return"]')
+              claimed, 'inktex-pad: claimed ["<Control>z", "<Control>Delete", "1", "2", "3", '
+              '"Return", "<Shift>1", "<Shift>2", "<Shift>3", "<Shift>Return", '
+              '"<Control><Shift>1", "<Control><Shift>2", "<Control><Shift>3", '
+              '"<Control><Shift>Return"]')
     probe.settle()
     before = last_text()
     keys.type("2")
@@ -848,6 +859,16 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
                     and abs(dy - h / 2) <= 2 and abs(uy - h / 2) <= 2)
         pad.until(lambda line: line.startswith("inktex-pad: status Ready"),
                   "the pen's stroke recognized", timeout=30)
+        # The side button pressed while hovering, the pen not moving: the
+        # pen shows at once that touching would erase.
+        report(150, (1, 320, 1), (3, 0, 8000), (3, 1, 10000))
+        report(152, (1, 331, 1))
+        pad.until(lambda line: line == "inktex-pad: pen hovers as an eraser",
+                  "the eraser shown while hovering")
+        report(154, (1, 331, 0))
+        pad.until(lambda line: line == "inktex-pad: pen hovers as ink", "ink shown again")
+        checks.true("a side button pressed while the pen hovers shows the eraser at once", True)
+        report(156, (1, 320, 0))
     # The pipe closed, as an unplugged tablet would: the pad says so, and
     # takes it again when it is back.
     notice = pad.until(lambda line: line.startswith("inktex-pad: pen notice: Tablet unplugged"),

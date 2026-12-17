@@ -42,6 +42,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -88,6 +89,9 @@ const FADE_MS = 250;
 
 // inktex-core's erase::ERASER_RADIUS: how close an eraser path takes ink.
 const ERASER_RADIUS = 8;
+
+/** How far in from each side of the canvas the pointer is reported. */
+const EDGE_REPORT = 0.15;
 
 /** Modifier bits as Ink1.SetHeld takes them. */
 function heldBits(mods) {
@@ -205,9 +209,15 @@ function candidateLabel(shown, latex, key = null, pick = '') {
     showPick(badge, pick);
     outer.add_child(badge);
     const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
-    box.add_child(new St.Label({style_class: 'inktex-preview', text: shown}));
+    // A long candidate is cut short, so the row keeps the canvas's width.
+    const label = (style, text) => {
+        const l = new St.Label({style_class: style, text});
+        l.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        return l;
+    };
+    box.add_child(label('inktex-preview', shown));
     if (shown !== latex)
-        box.add_child(new St.Label({style_class: 'inktex-latex', text: latex}));
+        box.add_child(label('inktex-latex', latex));
     outer.add_child(box);
     return outer;
 }
@@ -712,6 +722,9 @@ class Pad {
         this._placement = placement;
         const [left, top, width, height] = placement;
         this._canvas.set_size(width, height);
+        // The candidates take the canvas's width, never more.
+        this._candidates.width = width;
+        this._candidates.clip_to_allocation = true;
         this.actor.set_position(m.monitor.x + left, m.monitor.y + top);
         // The captured pen maps the tablet onto the canvas: its size.
         if (width !== this._canvasSent?.[0] || height !== this._canvasSent?.[1]) {
@@ -820,6 +833,11 @@ class Pad {
             this._penAt = null;
         } else {
             this._penAt = [x, y];
+            // Hovering, whether touching would erase: the ring shows it.
+            if (kind === 'hover' && erasing !== this._hoverErasing)
+                debug(`pen hovers as ${erasing ? 'an eraser' : 'ink'}`);
+            if (kind === 'hover')
+                this._hoverErasing = erasing;
             if (kind === 'down') {
                 this._penStroke = [[x, y]];
                 this._penErasing = erasing;
@@ -1107,6 +1125,14 @@ class Pad {
     /** Tells inktex-pad where the pointer is: it leans on edges. */
     _tellPointer(kind, event) {
         const [x, y] = event ? this._canvasPoint(event) : [0, 0];
+        // Only near the edges, where a lean can be (inktex-pad decides
+        // what is one), and once more on leaving them: not a call for
+        // every motion across the canvas.
+        const width = this._canvas.width;
+        const near = x < EDGE_REPORT * width || x > (1 - EDGE_REPORT) * width;
+        if (event && !near && !this._nearEdge)
+            return;
+        this._nearEdge = event !== null && near;
         tellInk('Pointer', new GLib.Variant('(sdd)', [kind, x, y]));
     }
 
@@ -1337,11 +1363,18 @@ class Pad {
             polyline(cr, this._penStroke);
         }
         if (this._penAt) {
-            // The captured pen: a ring where it is.
-            cr.setSourceRGBA(0.2, 0.4, 0.9, 0.7);
-            cr.setLineWidth(1.5);
-            cr.arc(this._penAt[0], this._penAt[1], 5, 0, 2 * Math.PI);
-            cr.stroke();
+            // The captured pen: a ring where it is, or a faint red disc,
+            // the eraser's size, where touching would erase.
+            if (this._hoverErasing || (this._penStroke && this._penErasing)) {
+                cr.setSourceRGBA(0.85, 0.25, 0.25, 0.35);
+                cr.arc(this._penAt[0], this._penAt[1], ERASER_RADIUS, 0, 2 * Math.PI);
+                cr.fill();
+            } else {
+                cr.setSourceRGBA(0.2, 0.4, 0.9, 0.7);
+                cr.setLineWidth(1.5);
+                cr.arc(this._penAt[0], this._penAt[1], 5, 0, 2 * Math.PI);
+                cr.stroke();
+            }
         }
         cr.$dispose();
     }

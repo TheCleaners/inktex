@@ -65,10 +65,13 @@ pub struct PenAxes {
 /// What a pen did, in tablet coordinates (0..=1 across each axis).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PenEvent {
-    /// Over the tablet, not touching it.
+    /// Over the tablet, not touching it. `eraser`: what touching now
+    /// would draw with, as `Down` says; reported again when a side button
+    /// is pressed or let go, so the pad can show it before the touch.
     Hover {
         x: f64,
         y: f64,
+        eraser: Option<bool>,
     },
     /// Touched down. `eraser`: drawn with the eraser end (`Some(true)`) or
     /// with a side button held (`Some(false)`).
@@ -106,6 +109,8 @@ pub struct PenReader {
     was_near: bool,
     was_touching: bool,
     moved: bool,
+    /// A side button or the tool changed since the last report.
+    tool_changed: bool,
 }
 
 impl PenReader {
@@ -122,6 +127,7 @@ impl PenReader {
             was_near: false,
             was_touching: false,
             moved: false,
+            tool_changed: false,
         }
     }
 
@@ -135,6 +141,7 @@ impl PenReader {
             (EV_KEY, BTN_TOOL_RUBBER) => {
                 self.rubber = value != 0;
                 self.near = value != 0;
+                self.tool_changed = true;
             }
             (EV_KEY, BTN_TOUCH) => self.touching = value != 0,
             (EV_KEY, BTN_STYLUS) => self.set_button(0, value != 0),
@@ -146,6 +153,7 @@ impl PenReader {
     }
 
     fn set_button(&mut self, bit: u8, down: bool) {
+        self.tool_changed = true;
         if down {
             self.buttons |= 1 << bit;
         } else {
@@ -167,19 +175,21 @@ impl PenReader {
                 a.normalized(self.pressure)
             });
         let moved = std::mem::take(&mut self.moved);
+        let tool_changed = std::mem::take(&mut self.tool_changed);
+        let eraser = if self.rubber {
+            Some(true)
+        } else if self.buttons != 0 {
+            Some(false)
+        } else {
+            None
+        };
         let event = match (self.was_touching, touching) {
             (false, true) => Some(PenEvent::Down {
                 x,
                 y,
                 pressure,
                 t_ms,
-                eraser: if self.rubber {
-                    Some(true)
-                } else if self.buttons != 0 {
-                    Some(false)
-                } else {
-                    None
-                },
+                eraser,
             }),
             (true, true) => moved.then_some(PenEvent::Move {
                 x,
@@ -188,7 +198,9 @@ impl PenReader {
                 t_ms,
             }),
             (true, false) => Some(PenEvent::Up),
-            (false, false) if self.near => moved.then_some(PenEvent::Hover { x, y }),
+            (false, false) if self.near => {
+                (moved || tool_changed).then_some(PenEvent::Hover { x, y, eraser })
+            }
             (false, false) => self.was_near.then_some(PenEvent::Leave),
         };
         self.was_touching = touching;
@@ -434,6 +446,36 @@ mod tests {
     }
 
     #[test]
+    fn a_side_button_pressed_while_hovering_is_reported_at_once() {
+        let mut r = PenReader::new(H640P);
+        report(
+            &mut r,
+            &[
+                (EV_KEY, BTN_TOOL_PEN, 1),
+                (EV_ABS, ABS_X, 16000),
+                (EV_ABS, ABS_Y, 5000),
+            ],
+            0.0,
+        );
+        // No motion, only the button: the pen would now erase.
+        let pressed = report(&mut r, &[(EV_KEY, BTN_STYLUS, 1)], 5.0);
+        assert_eq!(
+            pressed,
+            Some(PenEvent::Hover {
+                x: 0.5,
+                y: 0.25,
+                eraser: Some(false)
+            })
+        );
+        let released = report(&mut r, &[(EV_KEY, BTN_STYLUS, 0)], 10.0);
+        assert!(matches!(
+            released,
+            Some(PenEvent::Hover { eraser: None, .. })
+        ));
+        assert_eq!(report(&mut r, &[], 15.0), None, "nothing changed");
+    }
+
+    #[test]
     fn a_stroke_hovers_touches_moves_lifts_and_leaves() {
         let mut r = PenReader::new(H640P);
         let hover = report(
@@ -445,7 +487,14 @@ mod tests {
             ],
             0.0,
         );
-        assert_eq!(hover, Some(PenEvent::Hover { x: 0.5, y: 0.25 }));
+        assert_eq!(
+            hover,
+            Some(PenEvent::Hover {
+                x: 0.5,
+                y: 0.25,
+                eraser: None
+            })
+        );
         let down = report(
             &mut r,
             &[(EV_KEY, BTN_TOUCH, 1), (EV_ABS, ABS_PRESSURE, 8191)],

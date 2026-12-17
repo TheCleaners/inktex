@@ -67,6 +67,9 @@ struct Pad {
     /// over the canvas.
     capture: Option<crate::pen::Capture>,
     pen_at: Option<(f64, f64)>,
+    /// Whether the hovering pen would erase (its eraser end, or a side
+    /// button held): its ring shows it.
+    hover_erases: bool,
     /// Why the pen is not captured, while capture is on and it is not.
     pen_notice: Option<&'static str>,
     /// The modifiers as the input method last said (the pad has no
@@ -142,8 +145,16 @@ pub fn build(app: &gtk::Application) {
     if let Some(text) = editor.delegate().and_downcast::<gtk::Text>() {
         text.set_im_module(Some("gtk-im-context-simple"));
     }
+    // The candidates take the width the canvas gives, never more: a long
+    // one is cut short (its labels ellipsize) rather than widening the pad.
+    let candidates_area = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .child(&candidates)
+        .build();
     let row = gtk::Stack::new();
-    row.add_named(&candidates, Some("candidates"));
+    row.add_named(&candidates_area, Some("candidates"));
     row.add_named(&editor, Some("editor"));
     let correct = tool_button("document-edit-symbolic", "Correct the best candidate");
     correct.set_widget_name("correct");
@@ -230,6 +241,7 @@ pub fn build(app: &gtk::Application) {
         claims: crate::claims::Claims::default(),
         capture: None,
         pen_at: None,
+        hover_erases: false,
         pen_notice: None,
         held: inktex_core::Modifiers::NONE,
         view: View::default(),
@@ -603,11 +615,17 @@ fn pen_event(
         }
     };
     match event {
-        PenEvent::Hover { x, y } => {
+        PenEvent::Hover { x, y, eraser } => {
             let at = mapping.on_canvas(x, y).then(|| mapping.canvas_point(x, y));
             {
                 let mut p = pad.borrow_mut();
                 p.pen_at = at;
+                let erases = eraser == Some(true)
+                    || (eraser.is_some() && crate::settings().pad.button_erases);
+                if erases != p.hover_erases {
+                    debug!("pen hovers as {}", if erases { "an eraser" } else { "ink" });
+                }
+                p.hover_erases = erases;
                 p.canvas.queue_draw();
             }
             lean(pad, at, Contact::Hover);
@@ -700,6 +718,7 @@ fn candidate_label(latex: &str, shown: &str, key: Option<&str>, pick: Pick) -> g
         "<span size=\"x-large\">{}</span>",
         glib::markup_escape_text(shown)
     ));
+    big.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     content.append(&big);
     if shown != latex {
         let small = gtk::Label::new(Some(latex));
@@ -1103,10 +1122,23 @@ fn draw(pad: &Pad, cr: &gtk::cairo::Context, w: i32, h: i32) {
     let _ = cr.restore();
     // The captured pen, hovering or drawing: a ring where it is.
     if let Some((x, y)) = pad.pen_at {
-        cr.set_source_rgba(0.2, 0.4, 0.9, 0.7);
-        cr.set_line_width(1.5);
-        cr.arc(x, y, 5.0, 0.0, std::f64::consts::TAU);
-        let _ = cr.stroke();
+        if pad.hover_erases || pad.looks_erasing {
+            // An eraser: the faint red of its path, its size.
+            cr.set_source_rgba(0.85, 0.25, 0.25, 0.35);
+            cr.arc(
+                x,
+                y,
+                inktex_core::erase::ERASER_RADIUS,
+                0.0,
+                std::f64::consts::TAU,
+            );
+            let _ = cr.fill();
+        } else {
+            cr.set_source_rgba(0.2, 0.4, 0.9, 0.7);
+            cr.set_line_width(1.5);
+            cr.arc(x, y, 5.0, 0.0, std::f64::consts::TAU);
+            let _ = cr.stroke();
+        }
     }
 }
 

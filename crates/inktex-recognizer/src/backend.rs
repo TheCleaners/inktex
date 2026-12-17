@@ -74,7 +74,8 @@ pub fn test_knob(name: &str) -> Option<u64> {
 /// A deterministic backend for tests: it reports the image's size and how
 /// much of it is ink, as `\stub{W}{H}{INK}`, so tests can check that the
 /// right region arrived. Asked for more than one candidate, it adds
-/// `\stub{alternative}`.
+/// `\stub{alternative}`, and for more than two a very wide one
+/// (`\wide{x+x+…}`), for the pads' layout.
 #[derive(Debug, Default)]
 pub struct StubBackend;
 
@@ -97,6 +98,12 @@ impl Backend for StubBackend {
             found.push(Candidate {
                 latex: "\\stub{alternative}".into(),
                 score: 0.5,
+            });
+        }
+        if max > 2 {
+            found.push(Candidate {
+                latex: format!("\\wide{{{}x}}", "x+".repeat(80)),
+                score: 0.25,
             });
         }
         Ok(found)

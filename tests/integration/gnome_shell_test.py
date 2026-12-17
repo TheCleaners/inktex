@@ -375,6 +375,12 @@ def main():
     session.draw_stroke()
     session.candidates_ready(ready + 1)
     session.alternatives_ready()
+    # A very wide candidate (the stub's third) is cut short: the pad stays
+    # as wide as its canvas.
+    cx, _, cw, _ = session.geometry("canvas")
+    wx, _, ww, _ = session.geometry("candidate2")
+    checks.true(f"a wide candidate keeps within the canvas's width: {wx}+{ww} in {cx}+{cw}",
+                wx + ww <= cx + cw + 2)
     probe.settle()
     before = last_text()
     session.right_click("candidate0")
@@ -397,12 +403,12 @@ def main():
 
     # While candidates are shown, each is numbered and its digit inserts
     # it; pinned, Escape is left to the application.
-    numbered = count("shell", 'inktex-shell: keys ["1","2"]')
+    numbered = count("shell", 'inktex-shell: keys ["1","2","3"]')
     held = count("shell", "key 2 held: choose 1")
     escapes = count("shell", "key Escape held")
     released = count("shell", "key 2 released")
     session.draw_stroke()
-    inktest.wait_for(lambda: count("shell", 'inktex-shell: keys ["1","2"]') > numbered,
+    inktest.wait_for(lambda: count("shell", 'inktex-shell: keys ["1","2","3"]') > numbered,
                      timeout=30, what="the numbered candidates")
     inktest.wait_for(lambda: count("shell", "key 2 held: choose 1") > held, what="2 held")
     checks.true("pinned, the pad leaves Escape to the application",
@@ -519,6 +525,17 @@ def main():
                     abs(dx - w / 4) <= 2 and abs(ux - 3 * w / 4) <= 2
                     and abs(dy - h / 2) <= 2 and abs(uy - h / 2) <= 2)
         session.candidates_ready(ready + 1)
+        # The side button pressed while hovering, the pen not moving: the
+        # pen shows at once that touching would erase, and again when let go.
+        report(150, (1, 320, 1), (3, 0, 16000), (3, 1, 10000))
+        report(160, (1, 331, 1))
+        inktest.wait_for(lambda: log_has("shell", "inktex-shell: pen hovers as an eraser"),
+                         what="the eraser shown while hovering")
+        report(170, (1, 331, 0))
+        inktest.wait_for(lambda: count("shell", "inktex-shell: pen hovers as ink") > 0,
+                         what="ink shown again")
+        checks.true("a side button pressed while the pen hovers shows the eraser at once",
+                    log_has("shell", "inktex-shell: pen hovers as an eraser"))
         # Hovering at the right edge leans too: the drawing slides.
         slides = count("ink", "inktex-pad: sliding right")
         report(200, (1, 320, 1), (3, 0, 31900), (3, 1, 10000))
