@@ -263,6 +263,10 @@ It takes the pens of the tablet chosen with
 .BR pen_tablet ,
 or of any tablet when none is chosen; screen tablets, where the pen
 already points where it touches, are never taken.
+With
+.B press_threshold
+set, the captured pen draws only once it presses that hard, in percent
+of its pressure range; a lighter touch hovers.
 .PP
 When the pen cannot be taken, it keeps working as usual, through the
 desktop, and the empty pad says why in its status line:

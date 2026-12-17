@@ -540,6 +540,34 @@ fn build(app: &gtk::Application, first_page: &str) {
         });
     }
     row(&tablet_list, "Tablet", "Whose pen the pad takes", &tablet).append(&access);
+    let press = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 80.0, 5.0);
+    press.set_widget_name("press-threshold");
+    press.set_value(f64::from(config.pad.press_threshold));
+    press.set_draw_value(true);
+    press.set_value_pos(gtk::PositionType::Left);
+    press.set_format_value_func(|_, v| {
+        if v < 1.0 {
+            "tablet".to_owned()
+        } else {
+            format!("{v:.0}%")
+        }
+    });
+    press.add_mark(0.0, gtk::PositionType::Bottom, Some("Light"));
+    press.add_mark(80.0, gtk::PositionType::Bottom, Some("Firm"));
+    press.set_size_request(220, -1);
+    {
+        let state = state.clone();
+        press.connect_value_changed(move |s| {
+            let v = (s.value() / 5.0).round() * 5.0;
+            update(&state, |c| c.pad.press_threshold = v.clamp(0.0, 80.0) as u8)
+        });
+    }
+    row(
+        &tablet_list,
+        "Pressure to draw",
+        "How hard the captured pen presses before ink starts; at the left, the tablet's own touch",
+        &press,
+    );
     page(&stack, "tablet", &[&tablet_list]);
 
     let images = list();

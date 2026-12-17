@@ -280,6 +280,7 @@ fn watch_device(path: &Path, handler: Handler) -> Result<Watch, Opened> {
                 return glib::ControlFlow::Break;
             }
         };
+        reader.set_threshold(press_threshold());
         for ev in events {
             let t_ms = ev
                 .timestamp()
@@ -291,6 +292,12 @@ fn watch_device(path: &Path, handler: Handler) -> Result<Watch, Opened> {
         }
         glib::ControlFlow::Continue
     }))
+}
+
+/// How hard the pen presses before it draws (the `press_threshold`
+/// setting, read again when it changes), as 0..1 of its range.
+fn press_threshold() -> f64 {
+    f64::from(crate::settings().pad.press_threshold) / 100.0
 }
 
 /// The test stand-in: events from a pipe, in text.
@@ -346,6 +353,7 @@ fn watch_pipe(path: &Path, handler: Handler) -> Result<Watch, Opened> {
                     else {
                         continue;
                     };
+                    reader.set_threshold(press_threshold());
                     if let Some(ev) = reader.feed(kind as u16, code as u16, value as i32, t) {
                         handler(ev, axes);
                     }

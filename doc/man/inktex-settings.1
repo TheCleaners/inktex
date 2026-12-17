@@ -117,6 +117,12 @@ the whole tablet maps onto the canvas (see
 Whose pen the pad takes: any tablet, or one of those connected.
 The line under it says whether the pad can read that tablet's pen, or
 why not.
+.TP
+.B Pressure to draw
+How hard the captured pen presses before ink starts, from the tablet's
+own touch (at the left) to firm.
+Easing off a little does not end a stroke; lifting below about half of
+it does.
 .SS Images
 .TP
 .B Drawn with
@@ -157,6 +163,7 @@ scribble_erases = true  # scribbling over ink erases it
 button_erases = true    # side buttons (right, middle) erase
 pen_capture = false   # the open pad takes a tablet's pen
 pen_tablet = ""       # whose pen, "256c:0064"; "": any tablet
+press_threshold = 0   # pressure to draw, % of the pen's range, 0 to 80
 edge_slide = true     # resting at an edge slides the drawing
 pan_key = "alt"       # alt, super or none: drag to pan
 .sp

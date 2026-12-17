@@ -165,6 +165,14 @@ def main():
     inktest.wait_for(lambda: "pen_capture = true" in saved(), what="pen capture turned on")
     checks.true("the capture switch turns pen capture on",
                 "pen_capture = true" in saved() and "button_erases = true" in saved())
+    # Past the tablet's list, the pressure it takes to draw: Right firms it.
+    keys.key("Tab")
+    keys.key("Tab")
+    keys.key("Right")
+    keys.key("Right")
+    inktest.wait_for(lambda: "press_threshold = 10" in saved(), what="the pressure saved")
+    checks.true("the pressure slider sets how hard the pen presses to draw",
+                "press_threshold = 10" in saved())
 
     # Images: past what draws them, the switch that pastes them.
     next_page("images")

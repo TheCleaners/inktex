@@ -825,7 +825,7 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
     config = os.path.join(os.environ["XDG_CONFIG_HOME"], "inktex", "config.toml")
     os.makedirs(os.path.dirname(config), exist_ok=True)
     with open(config, "w") as f:
-        f.write("[pad]\npen_capture = true\n")
+        f.write("[pad]\npen_capture = true\npress_threshold = 30\n")
     pipe = os.path.join(os.environ["XDG_RUNTIME_DIR"], "test-pen")
     os.mkfifo(pipe)
     pad_proc = inktest.start([pad_bin], env=dict(gtk_env, INKTEX_DEBUG="1", INKTEX_TEST_PEN=pipe),
@@ -844,7 +844,13 @@ def pad_checks(checks, compositor, logs, gtk_env, pad_bin, probe, keys, text_is,
         # The H640P: 160 x 100 mm. Hover, then touch at a quarter of the
         # width, draw to three quarters along the middle, and lift.
         pen.write("axes 32000 20000 200 8191\n")
-        report(0, (1, 320, 1), (3, 0, 8000), (3, 1, 10000))
+        # A light touch first, elsewhere: under the press_threshold set
+        # above (30%), it draws nothing.
+        report(0, (1, 320, 1), (3, 0, 3000), (3, 1, 10000))
+        report(2, (1, 330, 1), (3, 24, 1000))
+        report(4, (3, 0, 3200))
+        report(6, (1, 330, 0), (3, 24, 0))
+        report(8, (3, 0, 8000))
         report(10, (1, 330, 1), (3, 24, 4000))
         for i in range(1, 11):
             report(10 + 10 * i, (3, 0, 8000 + 1600 * i))

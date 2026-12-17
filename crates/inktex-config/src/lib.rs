@@ -23,6 +23,7 @@
 //! button_erases = true    # drawing with a pen's side button (or the right button) erases
 //! pen_capture = false # the open pad takes a tablet's pen: the whole tablet maps onto it
 //! pen_tablet = ""     # the tablet whose pen it takes (256c:0064); "": any external one
+//! press_threshold = 0 # how hard the captured pen presses to draw, 0 to 80 (% of its range)
 //! edge_slide = true   # a pen resting at the pad's left or right edge slides the drawing
 //! pan_key = "alt"     # held while dragging, pans the drawing: alt, super or none
 //!
@@ -167,6 +168,9 @@ pub struct Pad {
     /// The tablet whose pen the pad takes, as `vendor:product` in hex
     /// (`256c:0064`); empty for any external tablet.
     pub pen_tablet: String,
+    /// How hard the captured pen presses before it draws, in percent of
+    /// its pressure range (0 to 80); 0: when the tablet says it touches.
+    pub press_threshold: u8,
     /// Whether a pen resting at the left or right edge of the canvas
     /// slides the drawing that way.
     pub edge_slide: bool,
@@ -188,6 +192,7 @@ impl Default for Pad {
             button_erases: true,
             pen_capture: false,
             pen_tablet: String::new(),
+            press_threshold: 0,
             edge_slide: true,
             pan_key: PanKey::Alt,
         }
@@ -259,6 +264,13 @@ impl Config {
                     ("pad", "button_erases") => set_bool(value, &mut config.pad.button_erases),
                     ("pad", "pick_keys") => set_bool(value, &mut config.pad.pick_keys),
                     ("pad", "pen_capture") => set_bool(value, &mut config.pad.pen_capture),
+                    ("pad", "press_threshold") => match value.as_integer() {
+                        Some(n @ 0..=80) => {
+                            config.pad.press_threshold = n as u8;
+                            true
+                        }
+                        _ => false,
+                    },
                     ("pad", "edge_slide") => set_bool(value, &mut config.pad.edge_slide),
                     ("pad", "pan_key") => match value.as_str().and_then(PanKey::parse) {
                         Some(k) => {
@@ -327,6 +339,7 @@ impl Config {
              button_erases = {}\n\
              pen_capture = {}\n\
              pen_tablet = {}\n\
+             press_threshold = {}\n\
              edge_slide = {}\n\
              pan_key = {}\n\
              \n\
@@ -345,6 +358,7 @@ impl Config {
             self.pad.button_erases,
             self.pad.pen_capture,
             toml_string(&self.pad.pen_tablet),
+            self.pad.press_threshold,
             self.pad.edge_slide,
             toml_string(self.pad.pan_key.name()),
             toml_string(self.images.renderer.name()),
@@ -498,8 +512,9 @@ mod tests {
              [pad]\nrecord = true\nundo_shortcut = \"<Alt>BackSpace\"\n\
              clear_shortcut = \"\"\n\
              scribble_erases = false\nbutton_erases = false\npick_keys = false\n\
-             pen_capture = true\npen_tablet = \"256C:0064\"\n",
+             pen_capture = true\npen_tablet = \"256C:0064\"\npress_threshold = 25\n",
         );
+        assert_eq!(c.pad.press_threshold, 25);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(!c.pad.scribble_erases && !c.pad.button_erases && !c.pad.pick_keys);
         assert!(c.pad.pen_capture);
@@ -518,10 +533,15 @@ mod tests {
         let (c, warnings) = Config::parse(
             "[tex]\npage_size = 40\nscripts = \"yes\"\nfuture = 1\n[later]\nx = 1\n\
              [recognition]\nmodel = \"  \"\n[pad]\nundo_shortcut = \"<Hyper>\"\npen_tablet = \"huion\"\n\
-             clear_shortcut = \"<Hyper>x\"\npan_key = \"space\"\n[images]\nrenderer = \"mathml\"\n",
+             clear_shortcut = \"<Hyper>x\"\npan_key = \"space\"\npress_threshold = 95\n[images]\nrenderer = \"mathml\"\n",
         );
         assert_eq!(c, Config::default());
-        assert_eq!(warnings.len(), 9, "{warnings:?}");
+        assert_eq!(warnings.len(), 10, "{warnings:?}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with("pad.press_threshold"))
+        );
         assert!(warnings.iter().any(|w| w.starts_with("pad.pan_key")));
         assert!(warnings.iter().any(|w| w.starts_with("images.renderer")));
         assert!(warnings.iter().any(|w| w.starts_with("pad.clear_shortcut")));
@@ -570,6 +590,7 @@ mod tests {
         c.pad.pen_capture = true;
         c.pad.pen_tablet = "256c:0064".into();
         c.pad.edge_slide = false;
+        c.pad.press_threshold = 40;
         c.pad.pan_key = PanKey::Super;
         c.images.renderer = Renderer::MathJax;
         c.images.paste = true;

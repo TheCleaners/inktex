@@ -111,7 +111,14 @@ pub struct PenReader {
     moved: bool,
     /// A side button or the tool changed since the last report.
     tool_changed: bool,
+    /// How hard (0..1 of the pressure range) the pen presses before it
+    /// draws; 0: when the tablet says it touches.
+    threshold: f64,
 }
+
+/// Let up to this part of the threshold before a stroke ends: a pressure
+/// wavering around the threshold does not break the stroke.
+const RELEASE: f64 = 0.6;
 
 impl PenReader {
     pub fn new(axes: PenAxes) -> PenReader {
@@ -128,7 +135,15 @@ impl PenReader {
             was_touching: false,
             moved: false,
             tool_changed: false,
+            threshold: 0.0,
         }
+    }
+
+    /// How hard the pen must press to draw, as 0..1 of its pressure range
+    /// (the `press_threshold` setting); 0, or a pen without pressure,
+    /// draws when the tablet says it touches.
+    pub fn set_threshold(&mut self, threshold: f64) {
+        self.threshold = threshold.clamp(0.0, 1.0);
     }
 
     /// Feeds one event; a report gives the pen's event, if any.
@@ -162,18 +177,29 @@ impl PenReader {
     }
 
     fn report(&mut self, t_ms: f64) -> Option<PenEvent> {
-        // Touching implies near, whatever the tool bits said.
-        let touching = self.touching && (self.near || self.was_near || self.was_touching);
-        let (x, y) = (
-            self.axes.x.normalized(self.x),
-            self.axes.y.normalized(self.y),
-        );
         let pressure = self
             .axes
             .pressure
             .map_or(crate::ink::Point::NO_PRESSURE, |a| {
                 a.normalized(self.pressure)
             });
+        // Pressed hard enough: to start a stroke, the threshold; to go on,
+        // a little less.
+        let pressed = self.axes.pressure.is_none()
+            || self.threshold <= 0.0
+            || pressure
+                >= if self.was_touching {
+                    self.threshold * RELEASE
+                } else {
+                    self.threshold
+                };
+        // Touching implies near, whatever the tool bits said.
+        let touching =
+            self.touching && pressed && (self.near || self.was_near || self.was_touching);
+        let (x, y) = (
+            self.axes.x.normalized(self.x),
+            self.axes.y.normalized(self.y),
+        );
         let moved = std::mem::take(&mut self.moved);
         let tool_changed = std::mem::take(&mut self.tool_changed);
         let eraser = if self.rubber {
@@ -443,6 +469,41 @@ mod tests {
             assert_eq!(r.feed(k, c, v, t), None);
         }
         r.feed(EV_SYN, SYN_REPORT, 0, t)
+    }
+
+    #[test]
+    fn a_threshold_needs_a_firmer_touch_and_keeps_a_wavering_one() {
+        let mut r = PenReader::new(H640P);
+        r.set_threshold(0.3);
+        report(
+            &mut r,
+            &[
+                (EV_KEY, BTN_TOOL_PEN, 1),
+                (EV_ABS, ABS_X, 16000),
+                (EV_ABS, ABS_Y, 5000),
+            ],
+            0.0,
+        );
+        // Touching lightly (a tenth of the range): still hovering.
+        let light = report(
+            &mut r,
+            &[(EV_KEY, BTN_TOUCH, 1), (EV_ABS, ABS_PRESSURE, 819)],
+            5.0,
+        );
+        assert!(matches!(light, Some(PenEvent::Hover { .. })), "{light:?}");
+        // Pressing past the threshold starts the stroke.
+        let firm = report(&mut r, &[(EV_ABS, ABS_PRESSURE, 2900)], 10.0);
+        assert!(matches!(firm, Some(PenEvent::Down { .. })), "{firm:?}");
+        // Easing a little below it goes on drawing.
+        let eased = report(&mut r, &[(EV_ABS, ABS_PRESSURE, 2000)], 15.0);
+        assert!(matches!(eased, Some(PenEvent::Move { .. })), "{eased:?}");
+        // Well below it, the stroke ends though the pen still touches.
+        let lifted = report(&mut r, &[(EV_ABS, ABS_PRESSURE, 800)], 20.0);
+        assert_eq!(lifted, Some(PenEvent::Up));
+        // No threshold: the tablet's touch draws, however light.
+        r.set_threshold(0.0);
+        let plain = report(&mut r, &[(EV_ABS, ABS_PRESSURE, 400)], 25.0);
+        assert!(matches!(plain, Some(PenEvent::Down { .. })), "{plain:?}");
     }
 
     #[test]
